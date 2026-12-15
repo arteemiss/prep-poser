@@ -150,13 +150,13 @@ async function overpass(lat, lon, radius) {
 }
 /** Toutes les lignes aériennes connues dans le rayon. Chaque source peut échouer sans bloquer. */
 export async function loadLines(lat, lon, radius) {
-  const names = ['Enedis BT', 'Enedis HTA', 'RTE', 'IGN', 'OpenStreetMap'];
+  // RTE (ODRE) et OpenStreetMap ne répondent pas depuis la tablette (15/12) : retirés pour ne pas ralentir.
+  // La haute tension vient de la BD TOPO IGN.
+  const names = ['Enedis BT', 'Enedis HTA', 'IGN'];
   const jobs = [
     enedis('reseau-bt', lat, lon, radius, 'BT'),
     enedis('reseau-hta', lat, lon, radius, 'HTA'),
-    ods('https://odre.opendatasoft.com', 'lignes-aeriennes-rte-nv', lat, lon, radius, 'HTB', 'RTE'),
     bdtopo(lat, lon, radius),
-    overpass(lat, lon, radius),
   ];
   const out = await Promise.allSettled(jobs);
   const status = out.map((o, k) => ({ name: names[k], ok: o.status === 'fulfilled', n: o.status === 'fulfilled' ? o.value.length : 0 }));

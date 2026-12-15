@@ -146,7 +146,7 @@ async function runAnalysis(lat, lon) {
       ({ grid, linesInfo, wind } = demo.demoData(half, gridRes));
     } else {
       const pWind = loadWind(lat, lon).catch(() => null);
-      const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 5, total: 5 }));
+      const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 3, total: 3 }));
       grid = await loadGrid(lat, lon, half, gridRes);
       busy('Lignes électriques et vent…');
       [linesInfo, wind] = await Promise.all([pLines, pWind]);
@@ -309,11 +309,11 @@ async function openSaved(id) {
 }
 
 $('toggleDetails').onclick = () => $('sheet').classList.toggle('collapsed');
-$('copyCoord').onclick = async () => {
+$('copyCoord') && ($('copyCoord').onclick = async () => {
   if (!last) return;
   const txt = fmtCoords(last.lat, last.lon, ['dm', 'dms', 'dec', 'mgrs']).join('\n');
   try { await navigator.clipboard.writeText(txt); toast('Position copiée'); } catch { toast(txt); }
-};
+});
 
 /* ---------------- Vue 3D (chargée à la demande) ---------------- */
 let view3d = null;
@@ -388,4 +388,44 @@ function toast(msg) {
   t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
 }
 if ('serviceWorker' in navigator && !import.meta.env.DEV) navigator.serviceWorker.register('./sw.js').catch(() => {});
+/* ---------------- Partage d'une DZ (lien + résumé texte) ---------------- */
+const b64u = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (t) => JSON.parse(decodeURIComponent(escape(atob(t.replace(/-/g, '+').replace(/_/g, '/')))));
+$('shareDz').onclick = async () => {
+  if (!last || !last.result.ok) return;
+  const { result: r, settings: s, wind } = last;
+  const name = lastLabel || 'DZ';
+  const cfg = {}; for (const f of FIELDS) cfg[f.key] = s[f.key]; cfg.rope = s.rope;
+  const url = `${location.origin}${location.pathname}?dz=${last.lat.toFixed(6)},${last.lon.toFixed(6)}&n=${encodeURIComponent(name)}&pn=${encodeURIComponent(state.current)}&c=${b64u(cfg)}`;
+  const lines = [
+    `🚁 ${name} : ${LABELS[r.verdict]}`,
+    ...fmtCoords(last.lat, last.lon, ['dm', 'mgrs', 'dec']),
+    `Dévers ${r.slope.toFixed(1)}° · ${r.obstacleInZone ? 'obstacles dans la zone' : 'zone dégagée'}` + (r.bestAxis ? ` · axe conseillé ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°` : ''),
+    wind ? `Vent 0-100 m : ${String(Math.round(wind.fromDeg)).padStart(3, '0')}°/${Math.round(wind.speedKt)} kt (${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })})` : '',
+    `Profil ${state.current} : Ø ${s.diameter} m, dévers max ${s.maxSlope}°${s.rope.enabled ? `, corde lisse ≤ ${s.rope.maxHover} m` : ''}`,
+    `Ouvrir dans Prep Poser : ${url}`,
+  ].filter(Boolean);
+  const text = lines.join('\n');
+  try {
+    if (navigator.share) await navigator.share({ title: `DZ ${name}`, text });
+    else { await navigator.clipboard.writeText(text); toast('Texte copié : collez-le dans WhatsApp, Signal…'); }
+  } catch (e) { if (e.name !== 'AbortError') { try { await navigator.clipboard.writeText(text); toast('Texte copié'); } catch { toast(text); } } }
+};
+// ouverture d'un lien partagé : on reprend la configuration de l'expéditeur et on relance l'analyse
+(function openSharedLink() {
+  const q = new URLSearchParams(location.search); const dz = q.get('dz'); if (!dz) return;
+  const [la, lo] = dz.split(',').map(Number); if (!Number.isFinite(la) || !Number.isFinite(lo)) return;
+  try {
+    const cfg = q.get('c') ? unb64u(q.get('c')) : null;
+    if (cfg) {
+      const pname = `${q.get('pn') || 'Profil'} (partagé)`;
+      state.profiles[pname] = cfg; state.current = pname; saveState(state); updateTag();
+    }
+  } catch { toast('Configuration du lien illisible : réglages actuels utilisés.'); }
+  lastLabel = q.get('n') || null;
+  if (lastLabel) $('q').value = lastLabel;
+  history.replaceState(null, '', location.pathname);
+  setTimeout(() => goTo(la, lo), 200);
+})();
+
 if (DEMO) { toast('Mode démo : données fictives'); setTimeout(() => goTo(45.9, 6.1), 300); }
