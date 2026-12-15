@@ -324,7 +324,7 @@ $('open3d').onclick = async () => {
   try {
     const mod = await import('./view3d.js');
     view3d?.dispose();
-    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats);
+    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats, state.style3d || 'nappe');
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
   busy(false);
 };
@@ -336,6 +336,7 @@ function fillSettings() {
   for (const name of Object.keys(state.profiles)) { const o = new Option(name, name); o.selected = name === state.current; sel.add(o); }
   const s = currentSettings(state);
   $('fields').innerHTML = FIELDS.map((f) => `<label class="row">${f.label} <span><input type="number" data-k="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}" value="${s[f.key]}"/> ${f.unit}</span></label>`).join('');
+  $('styleSel').value = state.style3d || 'nappe';
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/> ${f.label}</label>`).join('');
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
@@ -364,7 +365,7 @@ $('delProfile').onclick = () => {
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
-  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value;
+  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; state.style3d = $('styleSel').value;
   const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];
   saveState(state); updateTag(); updateCoordBar();
   if (last) runAnalysis(last.lat, last.lon);

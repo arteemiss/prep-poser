@@ -9,7 +9,8 @@ const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 const LINE_H = { BT: 8, HTA: 12, HTB: 30, '?': 10 };
 const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 
-export function createView(el, legend, d, demo, formats = ['dm']) {
+export function createView(el, legend, d, demo, formats = ['dm'], style = 'nappe') {
+  const nappe = style !== 'colonnes';
   const { grid: g, result: r, settings: s } = d;
   const zc = r.plane.z(0, 0);
   const W = el.clientWidth, H = el.clientHeight;
@@ -33,25 +34,43 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     const v = g.mnt[i * g.n + j]; return Number.isFinite(v) ? v - zc : 0;
   };
 
-  // --- sol : MNT seul (terrain nu), drapé de la photo IGN ---
+  // --- surface ---
+  // « nappe » (défaut) : sol + sursol en une surface lissée drapée de la photo, rendu naturel.
+  // « colonnes » : sol nu + colonnes à la hauteur LiDAR, plus exact mais en blocs.
   const step = Math.max(1, Math.ceil(g.n / Math.min(600, s.quality.seg * Math.max(1, g.half / 150)))), m = Math.floor((g.n - 1) / step) + 1;
   const geo = new THREE.PlaneGeometry(2 * g.half, 2 * g.half, m - 1, m - 1);
   geo.rotateX(-Math.PI / 2); // plan XZ, la ligne 0 de la géométrie est au nord (-Z)
-  const pos = geo.attributes.position;
+  const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3);
+  const sand = new THREE.Color(0xc9b98f), red = new THREE.Color(0xe5484d), c = new THREE.Color();
   for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) {
     const i = Math.min(g.n - 1, a * step), j = Math.min(g.n - 1, b * step), k = a * m + b;
-    const t = g.mnt[i * g.n + j], [x, y] = cellXY(g, i, j);
-    pos.setXYZ(k, x, Number.isFinite(t) ? t - zc : 0, -y);
+    const t = g.mnt[i * g.n + j], h = nappe && g.mnh ? Math.max(0, g.mnh[i * g.n + j] || 0) : 0, [x, y] = cellXY(g, i, j);
+    const z = (Number.isFinite(t) ? t - zc : 0) + h;
+    pos.setXYZ(k, x, z, -y);
+    const inZone = nappe && x * x + y * y <= r.R * r.R && z + zc - r.plane.z(x, y) > s.groundTol;
+    if (inZone) c.copy(red);
+    else if (h > 0.5) c.setHSL(0.28 - Math.min(h, 25) / 120, 0.35, 0.42 - Math.min(h, 25) / 120);
+    else c.copy(sand);
+    colors.set([c.r, c.g, c.b], k * 3);
   }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
-  const mat = new THREE.MeshLambertMaterial({ color: 0xc9b98f, side: THREE.DoubleSide });
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  // avec la photo : couleurs neutres (blanc) sauf obstacles de la zone teintés en rouge
+  const tintForPhoto = () => {
+    for (let k = 0; k < pos.count; k++) {
+      const isRed = colors[k * 3] === red.r && colors[k * 3 + 1] === red.g && colors[k * 3 + 2] === red.b;
+      colors.set(isRed ? [1, 0.45, 0.45] : [1, 1, 1], k * 3);
+    }
+    geo.attributes.color.needsUpdate = true;
+  };
   const terrain = new THREE.Mesh(geo, mat); scene.add(terrain);
   const pickables = [terrain];
 
   // --- sursol (arbres, bâti, murets) : colonnes de la hauteur réelle mesurée par le LiDAR ---
   // Plus fidèle qu'une nappe lissée (qui transforme les arbres en dômes) : bords nets, hauteurs exactes.
   let cols = null; const colCells = [];
-  if (g.mnh) {
+  if (g.mnh && !nappe) {
     let k = Math.max(1, Math.round(Math.max(s.quality.res, 1) / g.res));
     const MAXI = 60000;
     for (;;) {
@@ -87,7 +106,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   // photo aérienne IGN : drapée au sol, et sa couleur reprise sur le haut des colonnes (toit rouge, arbre vert…)
   if (!demo || d.photoUrl) {
     new THREE.TextureLoader().setCrossOrigin('anonymous').load(d.photoUrl || orthoUrl(d.lat, d.lon, g.half, Math.min(2048, Math.max(s.quality.photo, Math.round(2 * g.half)))), (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.color.set(0xffffff); mat.needsUpdate = true;
+      tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; tintForPhoto(); mat.needsUpdate = true;
       if (!cols) return;
       try {
         const img = tex.image, W = img.width, H = img.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -184,7 +203,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
 
   legend.innerHTML = `<div class="small">Relief : ${g.source} · maille ${g.res * step} m</div>` + `<div><i style="background:#${VCOL[r.verdict].toString(16).padStart(6, '0')}"></i>Gabarit Ø ${s.diameter} m × ${s.gabaritHeight} m${hover ? ` à ${hover} m (corde lisse)` : ''}</div>`
     + (r.bestAxis ? '<div><i style="background:#5ad0ff"></i>Couloirs de l\'axe conseillé</div>' : '')
-    + '<div><i style="background:#e5484d"></i>Obstacle dans la zone (colonnes = hauteur LiDAR)</div>'
+    + '<div><i style="background:#e5484d"></i>Obstacle dans la zone</div>'
     + (lines3d ? '<div><i style="background:#ffd400"></i>Ligne BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>'
       : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
