@@ -1,6 +1,6 @@
 /** Données fictives (?demo dans l'adresse) : permet d'essayer l'app sans réseau. */
-export function demoData(half) {
-  const res = 1, n = Math.round(2 * half / res), mnt = new Float32Array(n * n), mnh = new Float32Array(n * n);
+export function demoData(half, res = 1) {
+  const n = Math.round(2 * half / res), mnt = new Float32Array(n * n), mnh = new Float32Array(n * n);
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
     const x = -half + (j + .5) * res, y = half - (i + .5) * res;
     mnt[i * n + j] = 600 + 0.06 * x + 0.03 * y + 4 * Math.sin(x / 60) * Math.cos(y / 70);

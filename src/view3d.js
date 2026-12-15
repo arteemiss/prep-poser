@@ -32,46 +32,77 @@ export function createView(el, legend, d, demo) {
     const v = g.mnt[i * g.n + j]; return Number.isFinite(v) ? v - zc : 0;
   };
 
-  // --- surface : MNS (sol + sursol), sous-échantillonnée à ≤ 160 segments (fluide sur appareils lents) ---
-  const step = Math.max(1, Math.ceil(g.n / 160)), m = Math.floor((g.n - 1) / step) + 1;
+  // --- sol : MNT seul (terrain nu), drapé de la photo IGN ---
+  const step = Math.max(1, Math.ceil(g.n / s.quality.seg)), m = Math.floor((g.n - 1) / step) + 1;
   const geo = new THREE.PlaneGeometry(2 * g.half, 2 * g.half, m - 1, m - 1);
   geo.rotateX(-Math.PI / 2); // plan XZ, la ligne 0 de la géométrie est au nord (-Z)
-  const pos = geo.attributes.position, colors = new Float32Array(pos.count * 3);
+  const pos = geo.attributes.position;
   for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) {
     const i = Math.min(g.n - 1, a * step), j = Math.min(g.n - 1, b * step), k = a * m + b;
-    const t = g.mnt[i * g.n + j], h = g.mnh ? g.mnh[i * g.n + j] : 0;
-    const z = (Number.isFinite(t) ? t - zc : 0) + (h > 0 ? h : 0);
-    pos.setY(k, z);
-    const [x, y] = cellXY(g, i, j);
-    pos.setX(k, x); pos.setZ(k, -y);
-    // couleur de secours si pas de photo : sol beige, sursol vert/gris selon la hauteur, rouge si gênant dans la zone
-    let c = h > 0.5 ? new THREE.Color().setHSL(0.28 - Math.min(h, 25) / 120, 0.35, 0.42 - Math.min(h, 25) / 120) : new THREE.Color(0xc9b98f);
-    if (x * x + y * y <= r.R * r.R && (t + (h > 0 ? h : 0) - r.plane.z(x, y)) > s.groundTol) c = new THREE.Color(0xe5484d);
-    colors.set([c.r, c.g, c.b], k * 3);
+    const t = g.mnt[i * g.n + j], [x, y] = cellXY(g, i, j);
+    pos.setXYZ(k, x, Number.isFinite(t) ? t - zc : 0, -y);
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const mat = new THREE.MeshLambertMaterial({ color: 0xc9b98f, side: THREE.DoubleSide });
   const terrain = new THREE.Mesh(geo, mat); scene.add(terrain);
   const pickables = [terrain];
-  // photo aérienne IGN drapée (si le serveur la donne)
-  if (!demo) {
-    new THREE.TextureLoader().setCrossOrigin('anonymous').load(orthoUrl(d.lat, d.lon, g.half), (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.vertexColors = false; mat.needsUpdate = true;
-      // zone d'obstacles : on ajoute un calque rouge transparent par-dessus la photo
-      addObstacleOverlay();
-    });
-  }
-  function addObstacleOverlay() {
-    const pts = [];
-    for (let i = 0; i < g.n; i += 1) for (let j = 0; j < g.n; j += 1) {
-      const [x, y] = cellXY(g, i, j); if (x * x + y * y > r.R * r.R) continue;
-      const t = g.mnt[i * g.n + j], h = g.mnh ? g.mnh[i * g.n + j] : 0;
-      if (t + h - r.plane.z(x, y) > s.groundTol) pts.push(x, t + h - zc + 0.3, -y);
+
+  // --- sursol (arbres, bâti, murets) : colonnes de la hauteur réelle mesurée par le LiDAR ---
+  // Plus fidèle qu'une nappe lissée (qui transforme les arbres en dômes) : bords nets, hauteurs exactes.
+  let cols = null; const colCells = [];
+  if (g.mnh) {
+    let k = Math.max(1, Math.round(Math.max(s.quality.res, 1) / g.res));
+    const MAXI = 60000;
+    for (;;) {
+      colCells.length = 0;
+      for (let i0 = 0; i0 + k <= g.n; i0 += k) for (let j0 = 0; j0 + k <= g.n; j0 += k) {
+        let hMax = 0, tMin = Infinity;
+        for (let i = i0; i < i0 + k; i++) for (let j = j0; j < j0 + k; j++) {
+          const h = g.mnh[i * g.n + j], t = g.mnt[i * g.n + j];
+          if (h > hMax) hMax = h; if (t < tMin) tMin = t;
+        }
+        if (hMax < 1 || !Number.isFinite(tMin)) continue;
+        const x = -g.half + (j0 + k / 2) * g.res, y = g.half - (i0 + k / 2) * g.res;
+        colCells.push([x, y, tMin - zc, hMax]);
+      }
+      if (colCells.length <= MAXI) break;
+      k *= 2; // trop dense pour l'appareil : on grossit les colonnes
     }
-    if (!pts.length) return;
-    const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    scene.add(new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xff2222, size: 1.2 })));
+    const size = k * g.res;
+    if (colCells.length) {
+      cols = new THREE.InstancedMesh(new THREE.BoxGeometry(size, 1, size), new THREE.MeshLambertMaterial(), colCells.length);
+      const M = new THREE.Matrix4(), c = new THREE.Color();
+      colCells.forEach(([x, y, base, h], n) => {
+        M.makeScale(1, h + 0.3, 1).setPosition(x, base + (h + 0.3) / 2 - 0.3, -y);
+        cols.setMatrixAt(n, M);
+        const inZone = x * x + y * y <= r.R * r.R && base + zc + h - r.plane.z(x, y) > s.groundTol;
+        c.set(inZone ? 0xe5484d : 0x000000);
+        if (!inZone) c.setHSL(0.28 - Math.min(h, 25) / 140, 0.35, 0.36 - Math.min(h, 25) / 150);
+        cols.setColorAt(n, c);
+      });
+      scene.add(cols); pickables.push(cols);
+    }
+  }
+  // photo aérienne IGN : drapée au sol, et sa couleur reprise sur le haut des colonnes (toit rouge, arbre vert…)
+  if (!demo) {
+    new THREE.TextureLoader().setCrossOrigin('anonymous').load(orthoUrl(d.lat, d.lon, g.half, s.quality.photo), (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.color.set(0xffffff); mat.needsUpdate = true;
+      if (!cols) return;
+      try {
+        const img = tex.image, W = img.width, H = img.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+        const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
+        const px = ctx.getImageData(0, 0, W, H).data, c = new THREE.Color();
+        colCells.forEach(([x, y, base, h], n) => {
+          const inZone = x * x + y * y <= r.R * r.R && base + zc + h - r.plane.z(x, y) > s.groundTol;
+          if (inZone) return;
+          const u = Math.min(W - 1, Math.max(0, Math.floor((x + g.half) / (2 * g.half) * W)));
+          const v = Math.min(H - 1, Math.max(0, Math.floor((g.half - y) / (2 * g.half) * H)));
+          const o = (v * W + u) * 4; c.setRGB(px[o] / 255, px[o + 1] / 255, px[o + 2] / 255, THREE.SRGBColorSpace);
+          cols.setColorAt(n, c);
+        });
+        cols.instanceColor.needsUpdate = true;
+      } catch { /* photo non lisible (sécurité navigateur) : couleurs par hauteur conservées */ }
+    });
   }
 
   // --- gabarit machine : cylindre (au sol, ou en stationnaire si corde lisse) ---
@@ -150,9 +181,9 @@ export function createView(el, legend, d, demo) {
   // nord
   scene.add(label('N', new THREE.Vector3(0, ground(0, g.half * 0.9) + 15, -g.half * 0.9), 0xffffff));
 
-  legend.innerHTML = `<div><i style="background:#${VCOL[r.verdict].toString(16).padStart(6, '0')}"></i>Gabarit Ø ${s.diameter} m × ${s.gabaritHeight} m${hover ? ` à ${hover} m (corde lisse)` : ''}</div>`
+  legend.innerHTML = `<div class="small">Relief : ${g.source} · maille ${g.res * step} m</div>` + `<div><i style="background:#${VCOL[r.verdict].toString(16).padStart(6, '0')}"></i>Gabarit Ø ${s.diameter} m × ${s.gabaritHeight} m${hover ? ` à ${hover} m (corde lisse)` : ''}</div>`
     + (r.bestAxis ? '<div><i style="background:#5ad0ff"></i>Couloirs de l\'axe conseillé</div>' : '')
-    + '<div><i style="background:#ff2222"></i>Obstacle dans la zone</div>'
+    + '<div><i style="background:#e5484d"></i>Obstacle dans la zone (colonnes = hauteur LiDAR)</div>'
     + (lines3d ? '<div><i style="background:#ffd400"></i>Ligne BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>'
       : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : le mesurer</div>';

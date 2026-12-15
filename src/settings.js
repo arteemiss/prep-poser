@@ -11,6 +11,13 @@ export const FIELDS = [
   { key: 'lineBuffer', label: 'Alerte ligne électrique au-delà de la zone', unit: 'm', min: 0, max: 100, step: 5 },
 ];
 
+/** Qualité 3D : pas de la grille (m), segments max du maillage, taille de la photo. */
+export const QUALITY = {
+  rapide: { label: 'Rapide (2 m, réseau faible)', res: 2, seg: 150, photo: 512 },
+  normale: { label: 'Normale (1 m)', res: 1, seg: 300, photo: 1024 },
+  fine: { label: 'Fine (50 cm, plus lourd)', res: 0.5, seg: 600, photo: 2048 },
+};
+
 export const DEFAULT_PROFILES = {
   'Super Puma': { diameter: 50, maxSlope: 10, gabaritHeight: 10, groundTol: 0.5, approachAngle: 8, approachLength: 100, lineBuffer: 30, window3d: 300, mapDiameter: 1000,
     rope: { enabled: false, maxHover: 15, margin: 3 } },
@@ -22,11 +29,13 @@ export function loadState() {
     const s = JSON.parse(localStorage.getItem(KEY));
     if (s && s.profiles && s.current && s.profiles[s.current]) return s;
   } catch { /* rien */ }
-  return { current: 'Super Puma', profiles: structuredClone(DEFAULT_PROFILES), base: 'topo' };
+  return { current: 'Super Puma', profiles: structuredClone(DEFAULT_PROFILES), base: 'topo', quality: 'normale' };
 }
 export function saveState(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* plein ou privé */ } }
 export const currentSettings = (s) => {
+  const q = QUALITY[s.quality] ? s.quality : 'normale';
   const p = { ...DEFAULT_PROFILES['Super Puma'], ...s.profiles[s.current] };
   p.rope = { ...DEFAULT_PROFILES['Super Puma'].rope, ...(s.profiles[s.current].rope || {}) };
+  p.quality = QUALITY[q]; p.qualityKey = q;
   return p;
 };

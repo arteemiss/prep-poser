@@ -4,7 +4,7 @@ import L from 'leaflet';
 import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName } from './geo.js';
 import { geocode, loadGrid, loadLines, loadWind } from './data.js';
 import { analyse } from './analysis.js';
-import { FIELDS, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
+import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has('demo');
@@ -129,11 +129,11 @@ async function runAnalysis(lat, lon) {
     let grid, linesInfo, wind;
     if (DEMO) {
       const demo = await import('./demo.js');
-      ({ grid, linesInfo, wind } = demo.demoData(half));
+      ({ grid, linesInfo, wind } = demo.demoData(half, s.quality.res));
     } else {
       const pWind = loadWind(lat, lon).catch(() => null);
       const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 4, total: 4 }));
-      grid = await loadGrid(lat, lon, half, 1);
+      grid = await loadGrid(lat, lon, half, s.quality.res);
       busy('Lignes électriques et vent…');
       [linesInfo, wind] = await Promise.all([pLines, pWind]);
     }
@@ -268,6 +268,7 @@ function fillSettings() {
   for (const name of Object.keys(state.profiles)) { const o = new Option(name, name); o.selected = name === state.current; sel.add(o); }
   const s = currentSettings(state);
   $('fields').innerHTML = FIELDS.map((f) => `<label class="row">${f.label} <span><input type="number" data-k="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}" value="${s[f.key]}"/> ${f.unit}</span></label>`).join('');
+  $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
   $('delProfile').disabled = Object.keys(state.profiles).length < 2;
 }
@@ -294,7 +295,7 @@ $('delProfile').onclick = () => {
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
-  state.profiles[state.current] = readSettings(); saveState(state); updateTag();
+  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; saveState(state); updateTag();
   if (last) runAnalysis(last.lat, last.lon);
 });
 updateTag();
