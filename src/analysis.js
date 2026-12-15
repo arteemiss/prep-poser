@@ -7,6 +7,16 @@
  * Valeurs manquantes = NaN.
  */
 
+function centerHeight(g) { const k = Math.floor(g.n / 2); return g.mnh[k * g.n + k] || 0; }
+function medianAround(g, r) {
+  const v = [];
+  for (let i = 0; i < g.n; i++) for (let j = 0; j < g.n; j++) {
+    const [x, y] = cellXY(g, i, j); if (x * x + y * y > r * r) continue;
+    const z = g.mnt[i * g.n + j]; if (Number.isFinite(z)) v.push(z);
+  }
+  v.sort((a, b) => a - b); return v.length ? v[v.length >> 1] : NaN;
+}
+
 export const cellXY = (g, i, j) => [-g.half + (j + 0.5) * g.res, g.half - (i + 0.5) * g.res];
 export const sample = (g, arr, x, y) => {
   const j = Math.floor((x + g.half) / g.res), i = Math.floor((g.half - y) / g.res);
@@ -15,13 +25,13 @@ export const sample = (g, arr, x, y) => {
 };
 
 /** Plan des moindres carrés z = a·x + b·y + c sur le disque de rayon r. */
-export function fitPlane(g, r) {
+export function fitPlane(g, r, keep = null) {
   let sx = 0, sy = 0, sz = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0, k = 0;
   for (let i = 0; i < g.n; i++) for (let j = 0; j < g.n; j++) {
     const [x, y] = cellXY(g, i, j);
     if (x * x + y * y > r * r) continue;
     const z = g.mnt[i * g.n + j];
-    if (!Number.isFinite(z)) continue;
+    if (!Number.isFinite(z) || (keep && !keep(z))) continue;
     sx += x; sy += y; sz += z; sxx += x * x; syy += y * y; sxy += x * y; sxz += x * z; syz += y * z; k++;
   }
   if (k < 10) return null;
@@ -90,9 +100,24 @@ function segHitsCorridor(ax, ay, bx, by, az, r0, r1, w) {
  */
 export function analyse(g, s, lines = [], wind = null) {
   const R = s.diameter / 2;
-  const plane = fitPlane(g, R);
+  // Poser sur toit : la « surface » devient le MNS (sol + bâti), le plan est ajusté sur le toit seulement
+  // (points proches de la hauteur du toit au point touché), et ce qui est nettement plus bas = vide (bord du toit).
+  const roof = !!s.roof;
+  const onBuilding = g.mnh ? centerHeight(g) : 0;
+  if (roof) {
+    if (!g.mnh) return { ok: false, error: 'Hauteur des bâtiments indisponible ici : poser sur toit impossible à étudier.' };
+    const mns = new Float32Array(g.n * g.n);
+    for (let k = 0; k < mns.length; k++) mns[k] = g.mnt[k] + (g.mnh[k] > 0 ? g.mnh[k] : 0);
+    g = { ...g, mnt: mns, mnh: null };
+  }
+  let keep = null;
+  if (roof) {
+    const ref = medianAround(g, 4);
+    keep = (z) => Math.abs(z - ref) < 2.5;
+  }
+  const plane = fitPlane(g, R, keep) || (roof ? fitPlane(g, Math.min(R, 6), keep) : null);
   if (!plane) return { ok: false, error: 'Pas de données de relief exploitables à cet endroit.' };
-  const res = { ok: true, plane, R, settings: s, reasons: [], warnings: [] };
+  const res = { ok: true, plane, R, settings: s, reasons: [], warnings: [], roof, onBuilding };
 
   res.slope = plane.slopeDeg;
   res.localSlope = maxLocalSlope(g, R);
@@ -114,6 +139,19 @@ export function analyse(g, s, lines = [], wind = null) {
   res.roughness = roughness;
   // on ignore 1 m² isolé (bruit LiDAR, piquet)
   res.obstacleInZone = res.obstacleArea > 1.0;
+
+  // vide sous la zone (bord du toit) et diamètre réellement dégagé autour du centre
+  let voidCells = 0, freeR = R * 3;
+  const lim = Math.min(g.half, R * 3);
+  for (let i = 0; i < g.n; i++) for (let j = 0; j < g.n; j++) {
+    const [x, y] = cellXY(g, i, j); const d = Math.hypot(x, y); if (d > lim || (d >= freeR && d > R)) continue;
+    const h = surfaceAbovePlane(g, plane, i, j); if (!Number.isFinite(h)) continue;
+    const isVoid = roof && h < -1.5;
+    if (isVoid && d <= R) voidCells++;
+    if ((isVoid || h > s.groundTol) && d < freeR) freeR = d;
+  }
+  res.voidArea = voidCells * cellArea;
+  res.freeDiameter = 2 * Math.max(0, freeR - g.res / 2);
 
   // --- lignes électriques ---
   res.lines = lines.map((l) => {
@@ -179,6 +217,8 @@ export function analyse(g, s, lines = [], wind = null) {
   if (!okSlope) res.reasons.push(`Dévers ${res.slope.toFixed(1)}° > ${s.maxSlope}° max`);
   if (res.obstacleInZone) res.reasons.push(`Obstacle dans la zone (≈${Math.round(res.obstacleArea)} m², jusqu'à ${res.obstacleMax.toFixed(1)} m)`);
   if (res.lineInZone) res.reasons.push('Ligne électrique au-dessus de la zone');
+  if (roof && res.voidArea > 2) res.reasons.push(`Zone plus grande que le toit (≈${Math.round(res.voidArea)} m² dans le vide)`);
+  if (!roof && onBuilding > 3) res.warnings.push(`Point touché sur un bâtiment ou un arbre (${onBuilding.toFixed(0)} m) : essayer « Poser sur le toit »`);
   if (!res.anyClearSector) res.reasons.push('Aucun couloir d\'approche dégagé');
   if (res.localSlope > s.maxSlope + 15 && okSlope && !res.obstacleInZone) res.warnings.push(`Rupture de pente locale (${res.localSlope.toFixed(0)}°) : talus, fossé ou muret possible`);
   if (res.lineNear.length) res.warnings.push(`Ligne électrique à ${Math.round(res.nearestLine)} m du centre`);

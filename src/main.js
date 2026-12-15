@@ -232,13 +232,14 @@ const LABELS = { favorable: 'FAVORABLE', corde: 'CORDE LISSE', defavorable: 'DÉ
 
 function showSheet(d) {
   const { result: r, settings: s, grid, wind, linesInfo } = d;
-  $('verdict').className = r.verdict; $('verdict').textContent = LABELS[r.verdict];
+  $('verdict').className = r.verdict; $('verdict').textContent = LABELS[r.verdict] + (r.roof ? ' (TOIT)' : '');
   $('open3d').disabled = false;
   const cls = (ok) => (ok ? 'ok' : 'bad');
   const rows = [];
   rows.push(['Dévers', `<span class="${cls(r.slope <= s.maxSlope)}">${r.slope.toFixed(1)}° / ${s.maxSlope}°</span>` + (r.slope > 1 ? ` <span class="small">pente vers ${azName(r.plane.downAz)}</span>` : '')]);
   rows.push(['Obstacles dans la zone', r.obstacleInZone ? `<span class="bad">${Math.round(r.obstacleArea)} m², max ${r.obstacleMax.toFixed(1)} m</span>` : '<span class="ok">aucun</span>']);
   rows.push(['Ligne électrique la plus proche', Number.isFinite(r.nearestLine) ? `<span class="${r.lineInZone ? 'bad' : r.lineNear.length ? 'warn' : 'ok'}">${Math.round(r.nearestLine)} m</span>` : '<span class="ok">aucune connue</span>']);
+  rows.push(['Diamètre dégagé autour du point', `${r.freeDiameter >= r.R * 6 - 1 ? '> ' : '≈ '}${Math.round(r.freeDiameter)} m`]);
   rows.push(['Lignes trouvées (Ø ' + fmtDist(s.mapDiameter) + ')', String(d.lines.length)]);
   const clear = r.sectors.filter((x) => x.clear).map((x) => azName(x.az));
   rows.push(['Couloirs dégagés', clear.length ? (clear.length === 16 ? 'tous' : clear.join(' ')) : '<span class="bad">aucun</span>']);
@@ -253,6 +254,18 @@ function showSheet(d) {
   const lf = linesInfo.status ? ' · Lignes : ' + linesInfo.status.map((x) => `${x.name} ${x.ok ? '✓ ' + x.n : '✗'}`).join(', ') : (linesInfo.failed ? ` · ${linesInfo.failed}/${linesInfo.total} source(s) de lignes injoignable(s)` : '');
   html += `<p class="small">Relief : ${esc(grid.source)}${lf} (hauteur des câbles non connue). Aide à la préparation seulement : la reconnaissance visuelle reste obligatoire.</p>`;
   $('details').innerHTML = html;
+  const tg = document.createElement('button'); tg.id = 'roofToggle';
+  tg.textContent = r.roof ? '⛰ Étudier au sol' : '🏢 Étudier sur le toit';
+  tg.onclick = () => toggleRoof(!r.roof);
+  $('details').prepend(tg);
+}
+function toggleRoof(on) {
+  if (!last) return;
+  const s = { ...last.settings, roof: on };
+  const result = analyse(last.grid, s, last.lines, last.wind);
+  if (!result.ok) return toast(result.error);
+  last = { ...last, settings: s, result };
+  draw(last); showSheet(last);
 }
 /* ---------------- DZ enregistrées ---------------- */
 $('saveDz').onclick = async () => {
@@ -395,7 +408,7 @@ $('shareDz').onclick = async () => {
   if (!last || !last.result.ok) return;
   const { result: r, settings: s, wind } = last;
   const name = lastLabel || 'DZ';
-  const cfg = {}; for (const f of FIELDS) cfg[f.key] = s[f.key]; cfg.rope = s.rope;
+  const cfg = {}; for (const f of FIELDS) cfg[f.key] = s[f.key]; cfg.rope = s.rope; cfg.roof = !!s.roof;
   const url = `${location.origin}${location.pathname}?dz=${last.lat.toFixed(6)},${last.lon.toFixed(6)}&n=${encodeURIComponent(name)}&pn=${encodeURIComponent(state.current)}&c=${b64u(cfg)}`;
   const lines = [
     `🚁 ${name} : ${LABELS[r.verdict]}`,

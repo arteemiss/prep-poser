@@ -85,3 +85,4 @@ body.sheet-open #measureBtn { bottom: auto; top: calc(160px + env(safe-area-inse
 #crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; } #crosshair::after { top: 10px; left: 0; height: 2px; width: 22px; }
 .fmtchk { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 15px; }
 .fmtchk input { width: 20px; height: 20px; }
+#roofToggle { width: 100%; margin-bottom: 6px; min-height: 40px; }

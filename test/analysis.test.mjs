@@ -27,4 +27,13 @@ assert.ok(r.lineInZone); assert.equal(r.verdict, 'defavorable');
 r = analyse(grid(() => 100, (x, y) => (y > 65 ? 20 : 0)), S, [], { fromDeg: 0 });
 assert.equal(r.sectors[0].clear, false); assert.equal(r.sectors[8].clear, true);
 assert.equal(r.verdict, 'favorable'); assert.ok(r.bestAxis.both); assert.notEqual(r.bestAxis.heading, 0);
-console.log('analysis OK', r.bestAxis);
+// 7. toit plat de 30 x 80 m à 12 m : au sol défavorable, sur toit avec zone 50 m -> vide ; zone 25 m -> favorable
+const bld = (x, y) => (Math.abs(x) < 15 && Math.abs(y) < 40 ? 12 : 0);
+r = analyse(grid(() => 100, bld), S);
+assert.equal(r.verdict === 'favorable', false); assert.ok(r.warnings.some((w) => /toit/.test(w)));
+r = analyse(grid(() => 100, bld), { ...S, roof: true, rope: { enabled: false } });
+assert.ok(Math.abs(r.plane.z(0, 0) - 112) < 0.1, r.plane.z(0, 0)); assert.ok(r.voidArea > 100); assert.equal(r.verdict, 'defavorable');
+assert.ok(r.freeDiameter >= 28 && r.freeDiameter <= 31, r.freeDiameter);
+r = analyse(grid(() => 100, bld), { ...S, diameter: 25, roof: true, rope: { enabled: false } });
+assert.equal(r.verdict, 'favorable', JSON.stringify(r.reasons));
+console.log('analysis OK', r.bestAxis, r.freeDiameter);
