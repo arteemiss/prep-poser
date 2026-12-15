@@ -397,7 +397,7 @@ function busy(msg) { $('busy').hidden = !msg; if (msg) $('busyTxt').textContent 
 let toastTimer;
 function toast(msg) {
   let t = document.getElementById('toast');
-  if (!t) { t = document.createElement('div'); t.id = 'toast'; Object.assign(t.style, { position: 'absolute', zIndex: 3000, left: '50%', top: '120px', transform: 'translateX(-50%)', background: '#000d', padding: '10px 14px', borderRadius: '10px', maxWidth: '90%' }); document.body.appendChild(t); }
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; Object.assign(t.style, { position: 'absolute', zIndex: 3000, left: '50%', top: '40%', transform: 'translateX(-50%)', background: '#000d', padding: '10px 14px', borderRadius: '10px', maxWidth: '90%' }); document.body.appendChild(t); }
   t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
 }
 if ('serviceWorker' in navigator && !import.meta.env.DEV) navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -406,6 +406,12 @@ $('streetView').onclick = () => {
   if (!last) return;
   // ouvre l'appli Google Maps (ou le site) sur la vue Street View la plus proche du point, si elle existe
   window.open(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${last.lat.toFixed(6)},${last.lon.toFixed(6)}`, '_blank', 'noopener');
+};
+
+$('googleEarth').onclick = () => {
+  if (!last) return;
+  // vue 3D Google Earth centrée sur le point : ~400 m de distance, inclinée à 45°
+  window.open(`https://earth.google.com/web/@${last.lat.toFixed(6)},${last.lon.toFixed(6)},0a,400d,35y,0h,45t,0r`, '_blank', 'noopener');
 };
 
 /* ---------------- Partage d'une DZ (lien + résumé texte) ---------------- */
