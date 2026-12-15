@@ -9,8 +9,8 @@ const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 const LINE_H = { BT: 8, HTA: 12, HTB: 30, '?': 10 };
 const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 
-export function createView(el, legend, d, demo, formats = ['dm'], style = 'nappe') {
-  const nappe = style !== 'colonnes';
+export function createView(el, legend, d, demo, formats = ['dm']) {
+  const nappe = true;
   const { grid: g, result: r, settings: s } = d;
   const zc = r.plane.z(0, 0);
   const W = el.clientWidth, H = el.clientHeight;
@@ -35,8 +35,7 @@ export function createView(el, legend, d, demo, formats = ['dm'], style = 'nappe
   };
 
   // --- surface ---
-  // « nappe » (défaut) : sol + sursol en une surface lissée drapée de la photo, rendu naturel.
-  // « colonnes » : sol nu + colonnes à la hauteur LiDAR, plus exact mais en blocs.
+  // sol + sursol (LiDAR) en une surface lissée, drapée de la photo aérienne.
   const step = Math.max(1, Math.ceil(g.n / Math.min(600, s.quality.seg * Math.max(1, g.half / 150)))), m = Math.floor((g.n - 1) / step) + 1;
   const geo = new THREE.PlaneGeometry(2 * g.half, 2 * g.half, m - 1, m - 1);
   geo.rotateX(-Math.PI / 2); // plan XZ, la ligne 0 de la géométrie est au nord (-Z)
@@ -67,61 +66,10 @@ export function createView(el, legend, d, demo, formats = ['dm'], style = 'nappe
   const terrain = new THREE.Mesh(geo, mat); scene.add(terrain);
   const pickables = [terrain];
 
-  // --- sursol (arbres, bâti, murets) : colonnes de la hauteur réelle mesurée par le LiDAR ---
-  // Plus fidèle qu'une nappe lissée (qui transforme les arbres en dômes) : bords nets, hauteurs exactes.
-  let cols = null; const colCells = [];
-  if (g.mnh && !nappe) {
-    let k = Math.max(1, Math.round(Math.max(s.quality.res, 1) / g.res));
-    const MAXI = 60000;
-    for (;;) {
-      colCells.length = 0;
-      for (let i0 = 0; i0 + k <= g.n; i0 += k) for (let j0 = 0; j0 + k <= g.n; j0 += k) {
-        let hMax = 0, tMin = Infinity;
-        for (let i = i0; i < i0 + k; i++) for (let j = j0; j < j0 + k; j++) {
-          const h = g.mnh[i * g.n + j], t = g.mnt[i * g.n + j];
-          if (h > hMax) hMax = h; if (t < tMin) tMin = t;
-        }
-        if (hMax < 1 || !Number.isFinite(tMin)) continue;
-        const x = -g.half + (j0 + k / 2) * g.res, y = g.half - (i0 + k / 2) * g.res;
-        colCells.push([x, y, tMin - zc, hMax]);
-      }
-      if (colCells.length <= MAXI) break;
-      k *= 2; // trop dense pour l'appareil : on grossit les colonnes
-    }
-    const size = k * g.res;
-    if (colCells.length) {
-      cols = new THREE.InstancedMesh(new THREE.BoxGeometry(size, 1, size), new THREE.MeshLambertMaterial(), colCells.length);
-      const M = new THREE.Matrix4(), c = new THREE.Color();
-      colCells.forEach(([x, y, base, h], n) => {
-        M.makeScale(1, h + 0.3, 1).setPosition(x, base + (h + 0.3) / 2 - 0.3, -y);
-        cols.setMatrixAt(n, M);
-        const inZone = x * x + y * y <= r.R * r.R && base + zc + h - r.plane.z(x, y) > s.groundTol;
-        c.set(inZone ? 0xe5484d : 0x000000);
-        if (!inZone) c.setHSL(0.28 - Math.min(h, 25) / 140, 0.35, 0.36 - Math.min(h, 25) / 150);
-        cols.setColorAt(n, c);
-      });
-      scene.add(cols); pickables.push(cols);
-    }
-  }
-  // photo aérienne IGN : drapée au sol, et sa couleur reprise sur le haut des colonnes (toit rouge, arbre vert…)
+  // photo aérienne IGN drapée sur la surface
   if (!demo || d.photoUrl) {
     new THREE.TextureLoader().setCrossOrigin('anonymous').load(d.photoUrl || orthoUrl(d.lat, d.lon, g.half, Math.min(2048, Math.max(s.quality.photo, Math.round(2 * g.half)))), (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; tintForPhoto(); mat.needsUpdate = true;
-      if (!cols) return;
-      try {
-        const img = tex.image, W = img.width, H = img.height, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-        const ctx = cv.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
-        const px = ctx.getImageData(0, 0, W, H).data, c = new THREE.Color();
-        colCells.forEach(([x, y, base, h], n) => {
-          const inZone = x * x + y * y <= r.R * r.R && base + zc + h - r.plane.z(x, y) > s.groundTol;
-          if (inZone) return;
-          const u = Math.min(W - 1, Math.max(0, Math.floor((x + g.half) / (2 * g.half) * W)));
-          const v = Math.min(H - 1, Math.max(0, Math.floor((g.half - y) / (2 * g.half) * H)));
-          const o = (v * W + u) * 4; c.setRGB(px[o] / 255, px[o + 1] / 255, px[o + 2] / 255, THREE.SRGBColorSpace);
-          cols.setColorAt(n, c);
-        });
-        cols.instanceColor.needsUpdate = true;
-      } catch { /* photo non lisible (sécurité navigateur) : couleurs par hauteur conservées */ }
     });
   }
 
