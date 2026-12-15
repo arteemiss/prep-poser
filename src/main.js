@@ -4,12 +4,14 @@ import L from 'leaflet';
 import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName } from './geo.js';
 import { geocode, loadGrid, loadLines, loadWind } from './data.js';
 import { analyse } from './analysis.js';
+import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
 import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has('demo');
 let state = loadState();
-let last = null; // { lat, lon, grid, lines, wind, result, linesInfo }
+let last = null;
+let lastLabel = null; // libellé de l'adresse cherchée (nom proposé à l'enregistrement) // { lat, lon, grid, lines, wind, result, linesInfo }
 
 /* ---------------- Carte ---------------- */
 const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([46.6, 2.4], 6);
@@ -31,6 +33,7 @@ $('baseToggle').onclick = () => {
 const overlay = L.layerGroup().addTo(map);
 let gpsMarker = null;
 
+map.on('click', (e) => { if (!measuring) lastLabel = null; });
 map.on('click', (e) => (measuring ? addMeasure(e.latlng) : runAnalysis(e.latlng.lat, e.latlng.lng)));
 
 /* ---------------- Mesure sur la carte ---------------- */
@@ -86,7 +89,7 @@ $('search').addEventListener('submit', async (e) => {
     busy('Recherche de l\'adresse…');
     const res = await geocode(v); busy(false);
     if (!res.length) return toast('Adresse introuvable.');
-    if (res.length === 1) return goTo(res[0].lat, res[0].lon);
+    if (res.length === 1) { lastLabel = res[0].label; return goTo(res[0].lat, res[0].lon); }
     showSuggest(res);
   } catch { busy(false); toast('Recherche impossible (réseau ?). Essayez une coordonnée GPS.'); }
 });
@@ -94,7 +97,7 @@ function showSuggest(list) {
   const ul = $('suggest'); ul.innerHTML = '';
   for (const s of list) {
     const li = document.createElement('li'); li.textContent = s.label;
-    li.onclick = () => { ul.hidden = true; $('q').value = s.label; goTo(s.lat, s.lon); };
+    li.onclick = () => { ul.hidden = true; $('q').value = s.label; lastLabel = s.label; goTo(s.lat, s.lon); };
     ul.appendChild(li);
   }
   ul.hidden = !list.length;
@@ -240,6 +243,60 @@ function showSheet(d) {
   html += `<p class="small">Relief : ${esc(grid.source)}${lf}. Lignes : Enedis, RTE, OpenStreetMap (hauteurs non connues). Aide à la préparation seulement : la reconnaissance visuelle reste obligatoire.</p>`;
   $('details').innerHTML = html;
 }
+/* ---------------- DZ enregistrées ---------------- */
+$('saveDz').onclick = async () => {
+  if (!last || !last.result.ok) return;
+  const name = prompt('Nom de la DZ :', lastLabel || fmtDM(last.lat, last.lon)); if (!name) return;
+  busy('Enregistrement…');
+  let photo = null;
+  try { // photo aérienne pour la 3D hors ligne (déjà en cache du navigateur la plupart du temps)
+    if (!DEMO) { const { orthoUrl } = await import('./data.js'); const r = await fetch(orthoUrl(last.lat, last.lon, last.grid.half, last.settings.quality.photo)); if (r.ok) photo = await r.blob(); }
+  } catch { /* sans photo : la 3D reste utilisable */ }
+  try {
+    const g = last.grid;
+    await saveDZ({ id: Date.now().toString(36), name: name.trim(), lat: last.lat, lon: last.lon, savedAt: Date.now(),
+      verdict: last.result.verdict, profile: state.current, settings: last.settings,
+      grid: { n: g.n, res: g.res, half: g.half, mnt: g.mnt, mnh: g.mnh, source: g.source },
+      linesInfo: last.linesInfo, wind: last.wind, photo, demo: DEMO });
+    toast('DZ enregistrée sur cet appareil (★ en haut pour la retrouver).');
+  } catch (e) { toast('Enregistrement impossible : ' + e.message); }
+  busy(false);
+};
+const VERDICT_COL = { favorable: '#2fbf6b', corde: '#f0a32b', defavorable: '#e5484d' };
+async function fillSaved() {
+  const ul = $('savedList'); ul.innerHTML = '';
+  let list = []; try { list = await listDZ(); } catch { /* navigation privée */ }
+  if (!list.length) { ul.innerHTML = '<li class="small">Aucune DZ enregistrée. Après une analyse, touchez « ★ Enregistrer ».</li>'; return; }
+  for (const z of list) {
+    const li = document.createElement('li');
+    const when = new Date(z.savedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+    li.innerHTML = `<span class="dot" style="background:${VERDICT_COL[z.verdict] || '#888'}"></span><span class="nm"><b>${esc(z.name)}</b><span class="small">${when} · ${esc(z.profile || '')}</span></span>`;
+    const op = document.createElement('button'); op.type = 'button'; op.textContent = 'Ouvrir'; op.className = 'primary';
+    op.onclick = () => { $('savedDlg').close(); openSaved(z.id); };
+    const del = document.createElement('button'); del.type = 'button'; del.textContent = '🗑'; del.setAttribute('aria-label', 'Supprimer');
+    del.onclick = async () => { if (confirm(`Supprimer « ${z.name} » ?`)) { await deleteDZ(z.id); fillSaved(); } };
+    li.append(op, del); ul.appendChild(li);
+  }
+}
+$('openSaved').onclick = () => { fillSaved(); $('savedDlg').showModal(); };
+async function openSaved(id) {
+  const z = await getDZ(id); if (!z) return toast('DZ introuvable.');
+  ++runId; // annule une analyse en cours
+  const g = { ...z.grid }; const s = z.settings;
+  const result = analyse(g, s, z.linesInfo.lines, z.wind);
+  last = { lat: z.lat, lon: z.lon, grid: g, lines: z.linesInfo.lines, linesInfo: z.linesInfo, wind: z.wind, result, settings: s, half: g.half,
+    saved: z, photoUrl: z.photo ? URL.createObjectURL(z.photo) : null };
+  lastLabel = z.name;
+  map.setView([z.lat, z.lon], 17);
+  showSheetPending(z.lat, z.lon); draw(last); showSheet(last);
+  const age = Math.round((Date.now() - z.savedAt) / 60000);
+  const banner = document.createElement('p'); banner.id = 'savedBanner';
+  banner.innerHTML = `★ « ${esc(z.name)} » enregistrée il y a ${age < 60 ? age + ' min' : Math.round(age / 60) + ' h'} (profil ${esc(z.profile)}). Vent de ce moment-là. `;
+  const upd = document.createElement('button'); upd.textContent = 'Mettre à jour'; upd.style.minHeight = '34px';
+  upd.onclick = () => runAnalysis(z.lat, z.lon);
+  banner.appendChild(upd); $('details').prepend(banner);
+}
+
 $('toggleDetails').onclick = () => $('sheet').classList.toggle('collapsed');
 $('copyCoord').onclick = async () => {
   if (!last) return;
@@ -256,7 +313,7 @@ $('open3d').onclick = async () => {
   try {
     const mod = await import('./view3d.js');
     view3d?.dispose();
-    view3d = mod.createView($('v3dCanvas'), $('v3dLegend'), last, DEMO);
+    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo));
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
   busy(false);
 };

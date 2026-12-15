@@ -15,6 +15,7 @@
     <form id="search" autocomplete="off">
       <input id="q" type="search" placeholder="Adresse ou coordonnée (48.85, 2.35 / N48°51.4' E002°21.1')" enterkeyhint="search" />
       <button type="button" id="gps" title="Ma position" aria-label="Ma position">⌖</button>
+      <button type="button" id="openSaved" title="Mes DZ" aria-label="Mes DZ">★</button>
       <button type="button" id="openSettings" title="Réglages" aria-label="Réglages">⚙</button>
     </form>
     <ul id="suggest" hidden></ul>
@@ -34,7 +35,8 @@
     <div id="details"></div>
     <div id="sheetBtns">
       <button id="open3d" class="primary">Vue 3D</button>
-      <button id="copyCoord">Copier la position</button>
+      <button id="saveDz">★ Enregistrer</button>
+      <button id="copyCoord">Copier</button>
     </div>
   </section>
 
@@ -61,6 +63,15 @@
         <button type="button" id="delProfile">Supprimer ce profil</button>
         <button value="ok" class="primary">Valider</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="savedDlg">
+    <form method="dialog">
+      <h2>Mes DZ enregistrées</h2>
+      <p class="small">Gardées sur cet appareil, consultables même sans réseau.</p>
+      <ul id="savedList"></ul>
+      <div class="btns"><button value="close" class="primary">Fermer</button></div>
     </form>
   </dialog>
 

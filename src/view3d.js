@@ -84,8 +84,8 @@ export function createView(el, legend, d, demo) {
     }
   }
   // photo aérienne IGN : drapée au sol, et sa couleur reprise sur le haut des colonnes (toit rouge, arbre vert…)
-  if (!demo) {
-    new THREE.TextureLoader().setCrossOrigin('anonymous').load(orthoUrl(d.lat, d.lon, g.half, s.quality.photo), (tex) => {
+  if (!demo || d.photoUrl) {
+    new THREE.TextureLoader().setCrossOrigin('anonymous').load(d.photoUrl || orthoUrl(d.lat, d.lon, g.half, s.quality.photo), (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.color.set(0xffffff); mat.needsUpdate = true;
       if (!cols) return;
       try {

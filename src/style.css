@@ -67,3 +67,11 @@ body.sheet-open #measureBtn { bottom: auto; top: calc(160px + env(safe-area-inse
 #measureBtn.on { background: #f0d000; color: #000; border-color: #f0d000; }
 .measure-tip { background: rgba(17,22,28,.9); color: #fff; border: none; font-weight: 600; }
 .measure-tip::before { display: none; }
+#savedList { list-style: none; padding: 0; margin: 8px 0; }
+#savedList li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #2a343f; }
+#savedList .nm { flex: 1; min-width: 0; }
+#savedList .nm b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#savedList .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+#savedList button { min-height: 40px; padding: 6px 10px; }
+#savedBanner { margin: 6px 0 0; font-size: 13px; color: var(--warn); }
+#sheetBtns button { white-space: nowrap; padding: 10px 8px; }
