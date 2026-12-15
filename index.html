@@ -20,10 +20,12 @@
     </form>
     <ul id="suggest" hidden></ul>
     <div id="profileTag"></div>
+    <div id="coordBar"></div>
   </header>
 
   <button id="baseToggle" class="fab">Satellite</button>
   <button id="measureBtn" class="fab">📏 Mesurer</button>
+  <div id="crosshair"></div>
   <div id="hint">Touchez la carte ou cherchez une adresse pour analyser une zone.</div>
 
   <section id="sheet" hidden>
@@ -49,6 +51,7 @@
         <select id="profileSel"></select>
       </label>
       <div id="fields"></div>
+      <div class="row" style="display:block">Coordonnées affichées (tous profils)<div id="fmtList"></div></div>
       <label class="row">Qualité du relief et de la 3D (tous profils)
         <select id="qualitySel"></select>
       </label>
@@ -63,6 +66,7 @@
         <button type="button" id="delProfile">Supprimer ce profil</button>
         <button value="ok" class="primary">Valider</button>
       </div>
+      <p class="small" id="appVersion"></p>
     </form>
   </dialog>
 

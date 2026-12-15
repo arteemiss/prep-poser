@@ -59,9 +59,12 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 .wind-icon { pointer-events: none; }
 .leaflet-control-attribution { font-size: 10px; }
 .row > span { white-space: nowrap; flex-shrink: 0; }
-.measure-info { position: absolute; left: 10px; right: 10px; top: calc(66px + env(safe-area-inset-top)); background: rgba(17,22,28,.9); padding: 8px 10px; border-radius: 10px; font-size: 14px; }
-@media (min-width: 700px) { .measure-info { right: auto; max-width: 460px; } }
-.measure-clear { top: calc(10px + env(safe-area-inset-top)); left: 130px; }
+.measure-info { background: rgba(17,22,28,.9); padding: 8px 10px; border-radius: 10px; font-size: 14px; }
+.measure-3d { top: calc(10px + env(safe-area-inset-top)); right: 10px; }
+.measure-3d.on { background: #f0d000; color: #000; border-color: #f0d000; }
+.v3d-stack { position: absolute; top: calc(66px + env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+@media (min-width: 700px) { .v3d-stack { right: auto; max-width: 520px; } }
+.v3d-coords { background: rgba(17,22,28,.85); padding: 4px 8px; border-radius: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
 #measureBtn { left: 8px; bottom: calc(70px + env(safe-area-inset-bottom)); }
 body.sheet-open #measureBtn { bottom: auto; top: calc(160px + env(safe-area-inset-top)); }
 #measureBtn.on { background: #f0d000; color: #000; border-color: #f0d000; }
@@ -75,3 +78,10 @@ body.sheet-open #measureBtn { bottom: auto; top: calc(160px + env(safe-area-inse
 #savedList button { min-height: 40px; padding: 6px 10px; }
 #savedBanner { margin: 6px 0 0; font-size: 13px; color: var(--warn); }
 #sheetBtns button { white-space: nowrap; padding: 10px 8px; }
+#coordBar { margin-top: 6px; background: rgba(17,22,28,.88); border-radius: 8px; padding: 4px 8px; font-size: 13px; font-variant-numeric: tabular-nums; width: max-content; max-width: 100%; }
+#coordBar b { color: var(--mut); font-weight: 600; margin-right: 4px; }
+#crosshair { position: absolute; z-index: 998; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none; }
+#crosshair::before, #crosshair::after { content: ''; position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
+#crosshair::before { left: 10px; top: 0; width: 2px; height: 22px; } #crosshair::after { top: 10px; left: 0; height: 2px; width: 22px; }
+.fmtchk { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 15px; }
+.fmtchk input { width: 20px; height: 20px; }

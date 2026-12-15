@@ -3,12 +3,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { orthoUrl } from './data.js';
 import { cellXY } from './analysis.js';
+import { toL93, fromL93, fmtCoords } from './geo.js';
 
 const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 const LINE_H = { BT: 8, HTA: 12, HTB: 30, '?': 10 };
 const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 
-export function createView(el, legend, d, demo) {
+export function createView(el, legend, d, demo, formats = ['dm']) {
   const { grid: g, result: r, settings: s } = d;
   const zc = r.plane.z(0, 0);
   const W = el.clientWidth, H = el.clientHeight;
@@ -33,7 +34,7 @@ export function createView(el, legend, d, demo) {
   };
 
   // --- sol : MNT seul (terrain nu), drapé de la photo IGN ---
-  const step = Math.max(1, Math.ceil(g.n / s.quality.seg)), m = Math.floor((g.n - 1) / step) + 1;
+  const step = Math.max(1, Math.ceil(g.n / Math.min(600, s.quality.seg * Math.max(1, g.half / 150)))), m = Math.floor((g.n - 1) / step) + 1;
   const geo = new THREE.PlaneGeometry(2 * g.half, 2 * g.half, m - 1, m - 1);
   geo.rotateX(-Math.PI / 2); // plan XZ, la ligne 0 de la géométrie est au nord (-Z)
   const pos = geo.attributes.position;
@@ -85,7 +86,7 @@ export function createView(el, legend, d, demo) {
   }
   // photo aérienne IGN : drapée au sol, et sa couleur reprise sur le haut des colonnes (toit rouge, arbre vert…)
   if (!demo || d.photoUrl) {
-    new THREE.TextureLoader().setCrossOrigin('anonymous').load(d.photoUrl || orthoUrl(d.lat, d.lon, g.half, s.quality.photo), (tex) => {
+    new THREE.TextureLoader().setCrossOrigin('anonymous').load(d.photoUrl || orthoUrl(d.lat, d.lon, g.half, Math.min(2048, Math.max(s.quality.photo, Math.round(2 * g.half)))), (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.color.set(0xffffff); mat.needsUpdate = true;
       if (!cols) return;
       try {
@@ -186,15 +187,28 @@ export function createView(el, legend, d, demo) {
     + '<div><i style="background:#e5484d"></i>Obstacle dans la zone (colonnes = hauteur LiDAR)</div>'
     + (lines3d ? '<div><i style="background:#ffd400"></i>Ligne BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>'
       : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
-    + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : le mesurer</div>';
+    + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
-  // --- outil de mesure : toucher un point (sol, arbre, toit, ligne) ---
+  // --- coordonnées en haut + outil de mesure ---
+  // Toucher un point (sol, arbre, toit, ligne) affiche ses coordonnées, sa hauteur et sa distance à la DZ.
+  // Bouton « Mesurer » : le 1er point touché est le départ, les suivants sont mesurés depuis le point précédent.
+  const [cx, cy] = toL93(d.lat, d.lon);
+  const coordsAt = (x, y) => { const [la, lo] = fromL93(cx + x, cy + y); return fmtCoords(la, lo, formats); };
+  const stack = document.createElement('div'); stack.className = 'v3d-stack'; el.appendChild(stack);
+  const top = document.createElement('div'); top.className = 'v3d-coords';
+  top.innerHTML = `<b>DZ</b> ${coordsAt(0, 0).join(' · ')}`; stack.appendChild(top);
   const measures = new THREE.Group(); scene.add(measures);
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-  let downAt = null, lastPt = null;
-  const info = document.createElement('div'); info.className = 'measure-info'; info.hidden = true; el.appendChild(info);
-  const clearBtn = document.createElement('button'); clearBtn.className = 'fab measure-clear'; clearBtn.textContent = 'Effacer mesures'; clearBtn.hidden = true; el.appendChild(clearBtn);
-  clearBtn.onclick = (e) => { e.stopPropagation(); measures.children.slice().forEach((o) => { measures.remove(o); o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); }); lastPt = null; info.hidden = true; clearBtn.hidden = true; };
+  let downAt = null, lastPt = null, total = 0, measuring = false;
+  const info = document.createElement('div'); info.className = 'measure-info'; info.hidden = true; stack.appendChild(info);
+  const mBtn = document.createElement('button'); mBtn.className = 'fab measure-3d'; mBtn.textContent = '📏 Mesurer'; el.appendChild(mBtn);
+  const clearAll = () => { measures.children.slice().forEach((o) => { measures.remove(o); o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); }); lastPt = null; total = 0; info.hidden = true; };
+  mBtn.onclick = (e) => {
+    e.stopPropagation(); measuring = !measuring; clearAll();
+    mBtn.classList.toggle('on', measuring); mBtn.textContent = measuring ? '✕ Fin mesure' : '📏 Mesurer';
+    if (measuring) { info.innerHTML = 'Touchez le <b>point de départ</b>, puis les points à mesurer.'; info.hidden = false; }
+  };
+  const disposeObj = (o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); };
   const onDown = (e) => { downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; };
   const onUp = (e) => {
     if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8 || performance.now() - downAt.t > 400) return;
@@ -204,23 +218,26 @@ export function createView(el, legend, d, demo) {
     const hit = ray.intersectObjects(pickables, false)[0]; if (!hit) return;
     const p = hit.point, x = p.x, y = -p.z;
     const horiz = Math.hypot(x, y), fromEdge = horiz - r.R, aboveGround = p.y - ground(x, y);
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
+    if (!measuring) measures.children.slice().forEach((o) => { measures.remove(o); disposeObj(o); }); // hors mesure : un seul point à la fois
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 8), new THREE.MeshBasicMaterial({ color: measuring && !lastPt ? 0x3fd07a : 0xffffff, depthTest: false }));
     dot.position.copy(p); dot.renderOrder = 10; measures.add(dot);
-    // trait depuis le centre de la zone, et verticale jusqu'au sol
-    measures.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.5, 0), p]), new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false })));
     if (aboveGround > 1) measures.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([p, new THREE.Vector3(p.x, ground(x, y), p.z)]), new THREE.LineBasicMaterial({ color: 0xffffff })));
-    let txt = `${Math.round(horiz)} m du centre`;
-    measures.add(label(txt, p.clone().add(new THREE.Vector3(0, 6, 0)), 0xffffff));
-    const az = (Math.atan2(x, y) * 180 / Math.PI + 360) % 360;
-    let html = `<b>${Math.round(horiz)} m</b> du centre (${fromEdge > 0 ? Math.round(fromEdge) + ' m du bord de la zone' : 'dans la zone'}) · azimut ${String(Math.round(az)).padStart(3, '0')}°`
-      + `<br>Hauteur au-dessus du sol : <b>${aboveGround.toFixed(1)} m</b> · par rapport au centre de la zone : ${p.y >= 0 ? '+' : ''}${p.y.toFixed(1)} m`;
+    const az = (a) => String(Math.round((a + 360) % 360)).padStart(3, '0');
+    let html = `<span class="small">${coordsAt(x, y).join(' · ')}</span><br>Hauteur au-dessus du sol : <b>${aboveGround.toFixed(1)} m</b> · DZ : ${Math.round(horiz)} m (${fromEdge > 0 ? Math.round(fromEdge) + ' m du bord' : 'dans la zone'}), az. ${az(Math.atan2(x, y) * 180 / Math.PI)}°`;
     if (hit.object.userData.line) html += `<br>Ligne ${hit.object.userData.line.kind} (${hit.object.userData.line.src}), hauteur supposée`;
-    if (lastPt) {
-      const dd = Math.hypot(p.x - lastPt.x, p.z - lastPt.z);
-      measures.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([lastPt, p]), new THREE.LineDashedMaterial({ color: 0xffff00, dashSize: 2, gapSize: 1, depthTest: false })).computeLineDistances());
-      html += `<br>Depuis le point précédent : <b>${Math.round(dd)} m</b> (horizontal)`;
+    if (measuring) {
+      if (!lastPt) { html = '<b>Départ</b> · ' + html; measures.add(label('Départ', p.clone().add(new THREE.Vector3(0, 6, 0)), 0x3fd07a)); }
+      else {
+        const dh = Math.hypot(p.x - lastPt.x, p.z - lastPt.z), dz = p.y - lastPt.y, d3 = Math.hypot(dh, dz); total += dh;
+        const seg = new THREE.Line(new THREE.BufferGeometry().setFromPoints([lastPt, p]), new THREE.LineDashedMaterial({ color: 0xffff00, dashSize: 2, gapSize: 1, depthTest: false }));
+        seg.computeLineDistances(); measures.add(seg);
+        measures.add(label(`${Math.round(dh)} m`, lastPt.clone().lerp(p, 0.5).add(new THREE.Vector3(0, 5, 0)), 0xffff00));
+        html = `<b>${Math.round(dh)} m</b> à plat · ${Math.round(d3)} m en direct · dénivelé ${dz >= 0 ? '+' : ''}${dz.toFixed(1)} m · az. ${az(Math.atan2(p.x - lastPt.x, -(p.z - lastPt.z)) * 180 / Math.PI)}°`
+          + (total > dh + 0.5 ? ` · total ${Math.round(total)} m` : '') + '<br>' + html;
+      }
+      lastPt = p.clone();
     }
-    lastPt = p.clone(); info.innerHTML = html; info.hidden = false; clearBtn.hidden = false;
+    info.innerHTML = html; info.hidden = false;
   };
   renderer.domElement.addEventListener('pointerdown', onDown);
   renderer.domElement.addEventListener('pointerup', onUp);

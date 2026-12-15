@@ -1,7 +1,7 @@
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
-import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName } from './geo.js';
+import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName, COORD_FORMATS, fmtCoords } from './geo.js';
 import { geocode, loadGrid, loadLines, loadWind } from './data.js';
 import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
@@ -10,6 +10,8 @@ import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSetting
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has('demo');
 let state = loadState();
+if (!Array.isArray(state.coordFormats) || !state.coordFormats.length) state.coordFormats = ['dm'];
+const coords = (la, lo) => fmtCoords(la, lo, state.coordFormats);
 let last = null;
 let lastLabel = null; // libellé de l'adresse cherchée (nom proposé à l'enregistrement) // { lat, lon, grid, lines, wind, result, linesInfo }
 
@@ -45,18 +47,12 @@ const bearing = (a, b) => {
 };
 const fmtDist = (m) => (m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m');
 function addMeasure(ll) {
-  L.circleMarker(ll, { radius: 5, color: '#000', weight: 1, fillColor: '#f0d000', fillOpacity: 1 }).addTo(mLayer);
-  const tip = (html) => L.tooltip({ permanent: true, direction: 'top', className: 'measure-tip', offset: [0, -6] }).setLatLng(ll).setContent(html).addTo(mLayer);
-  if (last) {
-    // zone analysée : chaque point est mesuré depuis le centre de la zone (distance aux obstacles)
-    const c = L.latLng(last.lat, last.lon), dist = c.distanceTo(ll), edge = dist - last.result.R;
-    L.polyline([c, ll], { color: '#f0d000', weight: 3, dashArray: '6 4' }).addTo(mLayer);
-    tip(`${fmtDist(dist)} · ${String(Math.round(bearing(c, ll))).padStart(3, '0')}°<br>${edge > 0 ? fmtDist(edge) + ' du bord' : 'dans la zone'}`);
-    return;
-  }
-  // pas de zone : mesure en chaîne
+  // 1er point touché = départ ; chaque point suivant est mesuré depuis le précédent
   const prev = mPts[mPts.length - 1]; mPts.push(ll);
-  if (!prev) return;
+  L.circleMarker(ll, { radius: prev ? 5 : 7, color: '#000', weight: 1, fillColor: prev ? '#f0d000' : '#3fd07a', fillOpacity: 1 }).addTo(mLayer);
+  const tip = (html) => L.tooltip({ permanent: true, direction: 'top', className: 'measure-tip', offset: [0, -6] }).setLatLng(ll).setContent(html).addTo(mLayer);
+  updateCoordBar(ll);
+  if (!prev) { tip('Départ'); return; }
   L.polyline([prev, ll], { color: '#f0d000', weight: 3, dashArray: '6 4' }).addTo(mLayer);
   let total = 0; for (let k = 1; k < mPts.length; k++) total += mPts[k - 1].distanceTo(mPts[k]);
   tip(`${fmtDist(prev.distanceTo(ll))} · ${String(Math.round(bearing(prev, ll))).padStart(3, '0')}°` + (mPts.length > 2 ? `<br>total ${fmtDist(total)}` : ''));
@@ -65,8 +61,21 @@ $('measureBtn').onclick = () => {
   measuring = !measuring; mPts = []; mLayer.clearLayers();
   $('measureBtn').classList.toggle('on', measuring);
   $('measureBtn').textContent = measuring ? '✕ Fin mesure' : '📏 Mesurer';
-  if (measuring) toast(last ? 'Touchez des obstacles : distance depuis le centre de la zone.' : 'Touchez des points sur la carte pour mesurer.');
+  if (measuring) toast('Touchez le point de départ, puis les points à mesurer.');
+  updateCoordBar();
 };
+
+/* ---------------- Coordonnées affichées en haut ---------------- */
+function updateCoordBar(pt) {
+  let lbl, la, lo;
+  if (pt) { lbl = 'Point'; la = pt.lat; lo = pt.lng; }
+  else if (last) { lbl = 'DZ'; la = last.lat; lo = last.lon; }
+  else { const c = map.getCenter(); lbl = 'Centre'; la = c.lat; lo = c.lng; }
+  $('coordBar').innerHTML = coords(la, lo).map((t, k) => (k ? '<br>' : `<b>${lbl}</b>`) + t).join('');
+  $('crosshair').hidden = !!last;
+}
+map.on('move', () => { if (!last) updateCoordBar(); });
+$('coordBar').onclick = async () => { try { await navigator.clipboard.writeText($('coordBar').innerText.replace(/^(DZ|Centre|Point)/, '').trim()); toast('Coordonnées copiées'); } catch { /* rien */ } };
 
 /* ---------------- Recherche ---------------- */
 let suggestTimer = null;
@@ -125,6 +134,8 @@ async function runAnalysis(lat, lon) {
   if (!DEMO && !inMetropole(lat, lon)) return toast('Seule la France métropolitaine est couverte (données IGN).');
   const s = currentSettings(state);
   const half = Math.max(Math.ceil(s.diameter / 2 + 10), Math.round(s.window3d / 2)); // fenêtre relief/3D limitée (fluidité)
+  // au plus 1000 × 1000 points : au-delà, la maille grossit (téléchargement et calculs restent raisonnables)
+  const gridRes = Math.max(s.quality.res, Math.ceil(2 * half / 1000 * 2) / 2);
   showSheetPending(lat, lon);
   drawPending(lat, lon, s);
   busy('Téléchargement du relief…');
@@ -132,11 +143,11 @@ async function runAnalysis(lat, lon) {
     let grid, linesInfo, wind;
     if (DEMO) {
       const demo = await import('./demo.js');
-      ({ grid, linesInfo, wind } = demo.demoData(half, s.quality.res));
+      ({ grid, linesInfo, wind } = demo.demoData(half, gridRes));
     } else {
       const pWind = loadWind(lat, lon).catch(() => null);
       const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 4, total: 4 }));
-      grid = await loadGrid(lat, lon, half, s.quality.res);
+      grid = await loadGrid(lat, lon, half, gridRes);
       busy('Lignes électriques et vent…');
       [linesInfo, wind] = await Promise.all([pLines, pWind]);
     }
@@ -145,7 +156,7 @@ async function runAnalysis(lat, lon) {
     last = { lat, lon, grid, lines: linesInfo.lines, linesInfo, wind, result, settings: s, half };
     busy(false);
     if (!result.ok) { toast(result.error); return; }
-    draw(last); showSheet(last);
+    draw(last); showSheet(last); updateCoordBar();
     // précharge discrètement le module 3D pour qu'il s'ouvre vite
     (window.requestIdleCallback || setTimeout)(() => import('./view3d.js').catch(() => {}));
   } catch (e) {
@@ -208,7 +219,7 @@ function draw(d) {
 function showSheetPending(lat, lon) {
   $('sheet').hidden = false; document.body.classList.add('sheet-open');
   $('verdict').className = 'pending'; $('verdict').textContent = 'Analyse…';
-  $('coordTxt').textContent = fmtDM(lat, lon);
+  $('coordTxt').textContent = coords(lat, lon)[0];
   $('details').innerHTML = ''; $('open3d').disabled = true;
 }
 function showSheetError(msg) {
@@ -250,7 +261,7 @@ $('saveDz').onclick = async () => {
   busy('Enregistrement…');
   let photo = null;
   try { // photo aérienne pour la 3D hors ligne (déjà en cache du navigateur la plupart du temps)
-    if (!DEMO) { const { orthoUrl } = await import('./data.js'); const r = await fetch(orthoUrl(last.lat, last.lon, last.grid.half, last.settings.quality.photo)); if (r.ok) photo = await r.blob(); }
+    if (!DEMO) { const { orthoUrl } = await import('./data.js'); const r = await fetch(orthoUrl(last.lat, last.lon, last.grid.half, Math.min(2048, Math.max(last.settings.quality.photo, Math.round(2 * last.grid.half))))); if (r.ok) photo = await r.blob(); }
   } catch { /* sans photo : la 3D reste utilisable */ }
   try {
     const g = last.grid;
@@ -288,7 +299,7 @@ async function openSaved(id) {
     saved: z, photoUrl: z.photo ? URL.createObjectURL(z.photo) : null };
   lastLabel = z.name;
   map.setView([z.lat, z.lon], 17);
-  showSheetPending(z.lat, z.lon); draw(last); showSheet(last);
+  showSheetPending(z.lat, z.lon); draw(last); showSheet(last); updateCoordBar();
   const age = Math.round((Date.now() - z.savedAt) / 60000);
   const banner = document.createElement('p'); banner.id = 'savedBanner';
   banner.innerHTML = `★ « ${esc(z.name)} » enregistrée il y a ${age < 60 ? age + ' min' : Math.round(age / 60) + ' h'} (profil ${esc(z.profile)}). Vent de ce moment-là. `;
@@ -300,7 +311,7 @@ async function openSaved(id) {
 $('toggleDetails').onclick = () => $('sheet').classList.toggle('collapsed');
 $('copyCoord').onclick = async () => {
   if (!last) return;
-  const txt = `${fmtDM(last.lat, last.lon)} (${last.lat.toFixed(5)}, ${last.lon.toFixed(5)})`;
+  const txt = fmtCoords(last.lat, last.lon, ['dm', 'dms', 'dec', 'mgrs']).join('\n');
   try { await navigator.clipboard.writeText(txt); toast('Position copiée'); } catch { toast(txt); }
 };
 
@@ -313,7 +324,7 @@ $('open3d').onclick = async () => {
   try {
     const mod = await import('./view3d.js');
     view3d?.dispose();
-    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo));
+    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats);
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
   busy(false);
 };
@@ -326,6 +337,7 @@ function fillSettings() {
   const s = currentSettings(state);
   $('fields').innerHTML = FIELDS.map((f) => `<label class="row">${f.label} <span><input type="number" data-k="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}" value="${s[f.key]}"/> ${f.unit}</span></label>`).join('');
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
+  $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/> ${f.label}</label>`).join('');
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
   $('delProfile').disabled = Object.keys(state.profiles).length < 2;
 }
@@ -352,10 +364,14 @@ $('delProfile').onclick = () => {
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
-  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; saveState(state); updateTag();
+  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value;
+  const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];
+  saveState(state); updateTag(); updateCoordBar();
   if (last) runAnalysis(last.lat, last.lon);
 });
 updateTag();
+updateCoordBar();
+$('appVersion').textContent = 'Version du ' + __APP_VERSION__ + ' · si elle ne change pas après une mise à jour, fermez et rouvrez l\'app.';
 
 /* ---------------- Divers ---------------- */
 function busy(msg) { $('busy').hidden = !msg; if (msg) $('busyTxt').textContent = msg; }

@@ -6,7 +6,7 @@ export const FIELDS = [
   { key: 'groundTol', label: 'Obstacle toléré au sol (herbe, cailloux)', unit: 'm', min: 0.1, max: 2, step: 0.1 },
   { key: 'approachAngle', label: 'Pente des couloirs d\'approche', unit: '°', min: 2, max: 30, step: 1 },
   { key: 'approachLength', label: 'Longueur des couloirs', unit: 'm', min: 30, max: 250, step: 10 },
-  { key: 'window3d', label: 'Diamètre étudié en relief et en 3D', unit: 'm', min: 150, max: 500, step: 10 },
+  { key: 'window3d', label: 'Diamètre étudié en relief et en 3D (au-delà de 1 km, maille plus grosse)', unit: 'm', min: 150, max: 3000, step: 50 },
   { key: 'mapDiameter', label: 'Diamètre de recherche des lignes (carte)', unit: 'm', min: 300, max: 2000, step: 100 },
   { key: 'lineBuffer', label: 'Alerte ligne électrique au-delà de la zone', unit: 'm', min: 0, max: 100, step: 5 },
 ];
