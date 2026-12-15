@@ -401,6 +401,13 @@ function toast(msg) {
   t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
 }
 if ('serviceWorker' in navigator && !import.meta.env.DEV) navigator.serviceWorker.register('./sw.js').catch(() => {});
+/* ---------------- Street View : simple lien externe, rien n'est chargé dans l'app ---------------- */
+$('streetView').onclick = () => {
+  if (!last) return;
+  // ouvre l'appli Google Maps (ou le site) sur la vue Street View la plus proche du point, si elle existe
+  window.open(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${last.lat.toFixed(6)},${last.lon.toFixed(6)}`, '_blank', 'noopener');
+};
+
 /* ---------------- Partage d'une DZ (lien + résumé texte) ---------------- */
 const b64u = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = (t) => JSON.parse(decodeURIComponent(escape(atob(t.replace(/-/g, '+').replace(/_/g, '/')))));
