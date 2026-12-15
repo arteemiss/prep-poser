@@ -250,8 +250,8 @@ function showSheet(d) {
   if (r.reasons.length) html += '<ul class="bad">' + r.reasons.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>';
   if (s.diameter / 2 + s.approachLength > grid.half) r.warnings.push(`Couloirs analysés seulement jusqu'à ${Math.round(grid.half - s.diameter / 2)} m (diamètre étudié ${s.window3d} m)`);
   if (r.warnings.length) html += '<ul class="warn">' + r.warnings.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>';
-  const lf = linesInfo.failed ? ` · ${linesInfo.failed}/${linesInfo.total} source(s) de lignes injoignable(s)` : '';
-  html += `<p class="small">Relief : ${esc(grid.source)}${lf}. Lignes : Enedis, RTE, OpenStreetMap (hauteurs non connues). Aide à la préparation seulement : la reconnaissance visuelle reste obligatoire.</p>`;
+  const lf = linesInfo.status ? ' · Lignes : ' + linesInfo.status.map((x) => `${x.name} ${x.ok ? '✓ ' + x.n : '✗'}`).join(', ') : (linesInfo.failed ? ` · ${linesInfo.failed}/${linesInfo.total} source(s) de lignes injoignable(s)` : '');
+  html += `<p class="small">Relief : ${esc(grid.source)}${lf} (hauteur des câbles non connue). Aide à la préparation seulement : la reconnaissance visuelle reste obligatoire.</p>`;
   $('details').innerHTML = html;
 }
 /* ---------------- DZ enregistrées ---------------- */
@@ -322,7 +322,13 @@ $('open3d').onclick = async () => {
   $('view3d').hidden = false;
   busy('Préparation 3D…');
   try {
-    const mod = await import('./view3d.js');
+    let mod;
+    try { mod = await import('./view3d.js'); }
+    catch (err) { // version de l'app changée entre-temps : on recharge une fois pour prendre la nouvelle
+      if (!sessionStorage.getItem('pp-reloaded')) { sessionStorage.setItem('pp-reloaded', '1'); toast('Nouvelle version : rechargement…'); setTimeout(() => location.reload(), 600); busy(false); return; }
+      throw err;
+    }
+    sessionStorage.removeItem('pp-reloaded');
     view3d?.dispose();
     view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats);
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }

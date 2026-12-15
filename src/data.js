@@ -105,10 +105,20 @@ async function ods(base, dataset, lat, lon, radius, kind, src) {
   const loc = localizer(lat, lon);
   return (j.results || []).flatMap((rec) => geomToLines(rec.geo_shape && (rec.geo_shape.geometry || rec.geo_shape), loc).map((pts) => ({ pts, kind, src })));
 }
+/** Enedis a quitté Opendatasoft (data.enedis.fr redirige) pour Data Fair (opendata.enedis.fr). */
+async function enedis(dataset, lat, lon, radius, kind) {
+  const dLat = radius / 111320, dLon = radius / (111320 * Math.cos(lat * Math.PI / 180));
+  const bbox = [lon - dLon, lat - dLat, lon + dLon, lat + dLat].map((v) => v.toFixed(5)).join(',');
+  const url = `https://opendata.enedis.fr/data-fair/api/v1/datasets/${dataset}/lines?bbox=${bbox}&size=2000&format=geojson&select=_id`;
+  const j = await (await fetchT(url, 15000)).json(); const loc = localizer(lat, lon);
+  return (j.features || []).flatMap((f) => geomToLines(f.geometry, loc).map((pts) => ({ pts, kind, src: 'Enedis' })));
+}
 async function overpass(lat, lon, radius) {
   const q = `[out:json][timeout:10];(way(around:${Math.round(radius)},${lat},${lon})[power~"^(line|minor_line|cable)$"];);out geom;`;
-  const r = await fetchT('https://overpass-api.de/api/interpreter', 12000, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-  const j = await r.json(); const loc = localizer(lat, lon);
+  let j;
+  for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+    try { j = await (await fetchT(`${host}?data=${encodeURIComponent(q)}`, 20000)).json(); break; } catch (e) { if (host.includes('kumi')) throw e; }
+  } const loc = localizer(lat, lon);
   return (j.elements || []).filter((e) => e.geometry && !(e.tags && e.tags.location === 'underground'))
     .map((e) => {
       const v = +(e.tags && e.tags.voltage || '').split(';')[0];
@@ -118,20 +128,22 @@ async function overpass(lat, lon, radius) {
 }
 /** Toutes les lignes aériennes connues dans le rayon. Chaque source peut échouer sans bloquer. */
 export async function loadLines(lat, lon, radius) {
+  const names = ['Enedis BT', 'Enedis HTA', 'RTE', 'OpenStreetMap'];
   const jobs = [
-    ods('https://data.enedis.fr', 'reseau-bt', lat, lon, radius, 'BT', 'Enedis'),
-    ods('https://data.enedis.fr', 'reseau-hta', lat, lon, radius, 'HTA', 'Enedis'),
+    enedis('reseau-bt', lat, lon, radius, 'BT'),
+    enedis('reseau-hta', lat, lon, radius, 'HTA'),
     ods('https://odre.opendatasoft.com', 'lignes-aeriennes-rte-nv', lat, lon, radius, 'HTB', 'RTE'),
     overpass(lat, lon, radius),
   ];
   const out = await Promise.allSettled(jobs);
+  const status = out.map((o, k) => ({ name: names[k], ok: o.status === 'fulfilled', n: o.status === 'fulfilled' ? o.value.length : 0 }));
   const lines = out.flatMap((o) => (o.status === 'fulfilled' ? o.value : []));
   const failed = out.filter((o) => o.status === 'rejected').length;
   // OSM duplique souvent Enedis/RTE : on garde OSM seulement s'il n'y a rien d'officiel à < 5 m
   const official = lines.filter((l) => l.src !== 'OSM');
   const near = (a, b) => a.pts.some(([x, y]) => b.pts.some(([u, v]) => Math.hypot(x - u, y - v) < 8));
   const merged = official.concat(lines.filter((l) => l.src === 'OSM' && !official.some((o) => near(l, o))));
-  return { lines: merged, failed, total: jobs.length };
+  return { lines: merged, failed, total: jobs.length, status };
 }
 
 /* ---------------- Vent (Open-Meteo, modèle Météo-France) ---------------- */
