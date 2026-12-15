@@ -87,7 +87,7 @@ function geomToLines(geom, loc) {
 async function ods(base, dataset, lat, lon, radius, kind, src) {
   const dLat = radius / 111320, dLon = radius / (111320 * Math.cos(lat * Math.PI / 180));
   const poly = `POLYGON((${lon - dLon} ${lat - dLat}, ${lon + dLon} ${lat - dLat}, ${lon + dLon} ${lat + dLat}, ${lon - dLon} ${lat + dLat}, ${lon - dLon} ${lat - dLat}))`;
-  const wheres = [`intersects(geo_shape, geom'${poly}')`, `within_distance(geo_point_2d, geom'POINT(${lon} ${lat})', ${Math.round(radius * 1.5)}m)`];
+  const wheres = [`intersects(geo_shape, geom'${poly}')`, `within_distance(geo_point_2d, geom'POINT(${lon} ${lat})', ${Math.round(radius * 3)}m)`, `in_bbox(geo_point_2d, ${lat - 3 * dLat}, ${lon - 3 * dLon}, ${lat + 3 * dLat}, ${lon + 3 * dLon})`];
   let j, err;
   for (const where of wheres) {
     try {
@@ -113,12 +113,34 @@ async function enedis(dataset, lat, lon, radius, kind) {
   const j = await (await fetchT(url, 15000)).json(); const loc = localizer(lat, lon);
   return (j.features || []).flatMap((f) => geomToLines(f.geometry, loc).map((pts) => ({ pts, kind, src: 'Enedis' })));
 }
+/** IGN BD TOPO (lignes électriques HTB/HTA cartographiées par l'IGN) : même serveur que le relief, donc fiable. */
+async function bdtopo(lat, lon, radius) {
+  const [x0, y0] = toL93(lat, lon);
+  const bb = [x0 - radius, y0 - radius, x0 + radius, y0 + radius].map((v) => v.toFixed(1)).join(',');
+  const url = `${GPF}/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:ligne_electrique`
+    + `&SRSNAME=EPSG:2154&BBOX=${bb},urn:ogc:def:crs:EPSG::2154&OUTPUTFORMAT=application/json&COUNT=500`;
+  const j = await (await fetchT(url, 15000)).json();
+  const toLoc = ([x, y]) => [x - x0, y - y0];
+  return (j.features || []).filter((f) => !/souterrain/i.test(JSON.stringify(f.properties || {}))).flatMap((f) => {
+    const v = String((f.properties && (f.properties.voltage || f.properties.tension)) || '');
+    const kind = /(400|225|150|90|63)/.test(v) ? 'HTB' : (v ? 'HTA' : 'HTB');
+    const gm = f.geometry; if (!gm) return [];
+    const parts = gm.type === 'LineString' ? [gm.coordinates] : gm.type === 'MultiLineString' ? gm.coordinates : [];
+    return parts.map((c) => ({ pts: c.map(toLoc), kind, src: 'IGN' }));
+  });
+}
 async function overpass(lat, lon, radius) {
   const q = `[out:json][timeout:10];(way(around:${Math.round(radius)},${lat},${lon})[power~"^(line|minor_line|cable)$"];);out geom;`;
   let j;
-  for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
-    try { j = await (await fetchT(`${host}?data=${encodeURIComponent(q)}`, 20000)).json(); break; } catch (e) { if (host.includes('kumi')) throw e; }
-  } const loc = localizer(lat, lon);
+  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  let err;
+  for (const host of hosts) {
+    try {
+      j = await (await fetchT(host, 15000, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).json();
+      break;
+    } catch (e) { err = e; }
+  }
+  if (!j) throw err; const loc = localizer(lat, lon);
   return (j.elements || []).filter((e) => e.geometry && !(e.tags && e.tags.location === 'underground'))
     .map((e) => {
       const v = +(e.tags && e.tags.voltage || '').split(';')[0];
@@ -128,11 +150,12 @@ async function overpass(lat, lon, radius) {
 }
 /** Toutes les lignes aériennes connues dans le rayon. Chaque source peut échouer sans bloquer. */
 export async function loadLines(lat, lon, radius) {
-  const names = ['Enedis BT', 'Enedis HTA', 'RTE', 'OpenStreetMap'];
+  const names = ['Enedis BT', 'Enedis HTA', 'RTE', 'IGN', 'OpenStreetMap'];
   const jobs = [
     enedis('reseau-bt', lat, lon, radius, 'BT'),
     enedis('reseau-hta', lat, lon, radius, 'HTA'),
     ods('https://odre.opendatasoft.com', 'lignes-aeriennes-rte-nv', lat, lon, radius, 'HTB', 'RTE'),
+    bdtopo(lat, lon, radius),
     overpass(lat, lon, radius),
   ];
   const out = await Promise.allSettled(jobs);
@@ -140,9 +163,13 @@ export async function loadLines(lat, lon, radius) {
   const lines = out.flatMap((o) => (o.status === 'fulfilled' ? o.value : []));
   const failed = out.filter((o) => o.status === 'rejected').length;
   // OSM duplique souvent Enedis/RTE : on garde OSM seulement s'il n'y a rien d'officiel à < 5 m
-  const official = lines.filter((l) => l.src !== 'OSM');
+  // priorité Enedis/RTE, puis IGN, puis OSM : on n'ajoute une ligne que si elle ne double pas une ligne déjà retenue
   const near = (a, b) => a.pts.some(([x, y]) => b.pts.some(([u, v]) => Math.hypot(x - u, y - v) < 8));
-  const merged = official.concat(lines.filter((l) => l.src === 'OSM' && !official.some((o) => near(l, o))));
+  const merged = [];
+  for (const src of [['Enedis', 'RTE'], ['IGN'], ['OSM']]) {
+    const batch = lines.filter((l) => src.includes(l.src));
+    for (const l of batch) if (src[0] === 'Enedis' || !merged.some((o) => near(l, o))) merged.push(l);
+  }
   return { lines: merged, failed, total: jobs.length, status };
 }
 

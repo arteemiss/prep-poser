@@ -146,7 +146,7 @@ async function runAnalysis(lat, lon) {
       ({ grid, linesInfo, wind } = demo.demoData(half, gridRes));
     } else {
       const pWind = loadWind(lat, lon).catch(() => null);
-      const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 4, total: 4 }));
+      const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 5, total: 5 }));
       grid = await loadGrid(lat, lon, half, gridRes);
       busy('Lignes électriques et vent…');
       [linesInfo, wind] = await Promise.all([pLines, pWind]);

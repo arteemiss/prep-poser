@@ -125,7 +125,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
       lines3d++;
       const air = run.map(([x, y]) => new THREE.Vector3(x, ground(x, y) + hh, -y));
       const curve = new THREE.CatmullRomCurve3(air, false, 'centripetal');
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, run.length * 2), l.kind === 'HTB' ? 1.4 : 0.9, 6), new THREE.MeshBasicMaterial({ color }));
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, run.length * 2), l.kind === 'HTB' ? 0.5 : 0.3, 6), new THREE.MeshBasicMaterial({ color }));
       tube.userData.line = l; scene.add(tube); pickables.push(tube);
       const gl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(run.map(([x, y]) => new THREE.Vector3(x, ground(x, y) + 0.5, -y))), new THREE.LineDashedMaterial({ color, dashSize: 3, gapSize: 2 }));
       gl.computeLineDistances(); scene.add(gl);
@@ -133,7 +133,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     // poteaux / pylônes schématiques aux sommets d'origine
     for (const [x, y] of l.pts) {
       if (!inside(x, y)) continue;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, hh, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }));
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, hh, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }));
       pole.position.set(x, ground(x, y) + hh / 2, -y); scene.add(pole);
     }
   }
