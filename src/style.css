@@ -59,3 +59,11 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 .wind-icon { pointer-events: none; }
 .leaflet-control-attribution { font-size: 10px; }
 .row > span { white-space: nowrap; flex-shrink: 0; }
+.measure-info { position: absolute; left: 10px; right: 10px; top: calc(66px + env(safe-area-inset-top)); background: rgba(17,22,28,.9); padding: 8px 10px; border-radius: 10px; font-size: 14px; }
+@media (min-width: 700px) { .measure-info { right: auto; max-width: 460px; } }
+.measure-clear { top: calc(10px + env(safe-area-inset-top)); left: 130px; }
+#measureBtn { left: 8px; bottom: calc(70px + env(safe-area-inset-bottom)); }
+body.sheet-open #measureBtn { bottom: auto; top: calc(160px + env(safe-area-inset-top)); }
+#measureBtn.on { background: #f0d000; color: #000; border-color: #f0d000; }
+.measure-tip { background: rgba(17,22,28,.9); color: #fff; border: none; font-weight: 600; }
+.measure-tip::before { display: none; }

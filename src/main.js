@@ -31,7 +31,39 @@ $('baseToggle').onclick = () => {
 const overlay = L.layerGroup().addTo(map);
 let gpsMarker = null;
 
-map.on('click', (e) => runAnalysis(e.latlng.lat, e.latlng.lng));
+map.on('click', (e) => (measuring ? addMeasure(e.latlng) : runAnalysis(e.latlng.lat, e.latlng.lng)));
+
+/* ---------------- Mesure sur la carte ---------------- */
+let measuring = false, mPts = [];
+const mLayer = L.layerGroup().addTo(map);
+const bearing = (a, b) => {
+  const f1 = a.lat * Math.PI / 180, f2 = b.lat * Math.PI / 180, dl = (b.lng - a.lng) * Math.PI / 180;
+  return (Math.atan2(Math.sin(dl) * Math.cos(f2), Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl)) * 180 / Math.PI + 360) % 360;
+};
+const fmtDist = (m) => (m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m');
+function addMeasure(ll) {
+  L.circleMarker(ll, { radius: 5, color: '#000', weight: 1, fillColor: '#f0d000', fillOpacity: 1 }).addTo(mLayer);
+  const tip = (html) => L.tooltip({ permanent: true, direction: 'top', className: 'measure-tip', offset: [0, -6] }).setLatLng(ll).setContent(html).addTo(mLayer);
+  if (last) {
+    // zone analysée : chaque point est mesuré depuis le centre de la zone (distance aux obstacles)
+    const c = L.latLng(last.lat, last.lon), dist = c.distanceTo(ll), edge = dist - last.result.R;
+    L.polyline([c, ll], { color: '#f0d000', weight: 3, dashArray: '6 4' }).addTo(mLayer);
+    tip(`${fmtDist(dist)} · ${String(Math.round(bearing(c, ll))).padStart(3, '0')}°<br>${edge > 0 ? fmtDist(edge) + ' du bord' : 'dans la zone'}`);
+    return;
+  }
+  // pas de zone : mesure en chaîne
+  const prev = mPts[mPts.length - 1]; mPts.push(ll);
+  if (!prev) return;
+  L.polyline([prev, ll], { color: '#f0d000', weight: 3, dashArray: '6 4' }).addTo(mLayer);
+  let total = 0; for (let k = 1; k < mPts.length; k++) total += mPts[k - 1].distanceTo(mPts[k]);
+  tip(`${fmtDist(prev.distanceTo(ll))} · ${String(Math.round(bearing(prev, ll))).padStart(3, '0')}°` + (mPts.length > 2 ? `<br>total ${fmtDist(total)}` : ''));
+}
+$('measureBtn').onclick = () => {
+  measuring = !measuring; mPts = []; mLayer.clearLayers();
+  $('measureBtn').classList.toggle('on', measuring);
+  $('measureBtn').textContent = measuring ? '✕ Fin mesure' : '📏 Mesurer';
+  if (measuring) toast(last ? 'Touchez des obstacles : distance depuis le centre de la zone.' : 'Touchez des points sur la carte pour mesurer.');
+};
 
 /* ---------------- Recherche ---------------- */
 let suggestTimer = null;
@@ -193,6 +225,7 @@ function showSheet(d) {
   rows.push(['Dévers', `<span class="${cls(r.slope <= s.maxSlope)}">${r.slope.toFixed(1)}° / ${s.maxSlope}°</span>` + (r.slope > 1 ? ` <span class="small">pente vers ${azName(r.plane.downAz)}</span>` : '')]);
   rows.push(['Obstacles dans la zone', r.obstacleInZone ? `<span class="bad">${Math.round(r.obstacleArea)} m², max ${r.obstacleMax.toFixed(1)} m</span>` : '<span class="ok">aucun</span>']);
   rows.push(['Ligne électrique la plus proche', Number.isFinite(r.nearestLine) ? `<span class="${r.lineInZone ? 'bad' : r.lineNear.length ? 'warn' : 'ok'}">${Math.round(r.nearestLine)} m</span>` : '<span class="ok">aucune connue</span>']);
+  rows.push(['Lignes trouvées (Ø ' + fmtDist(s.mapDiameter) + ')', String(d.lines.length)]);
   const clear = r.sectors.filter((x) => x.clear).map((x) => azName(x.az));
   rows.push(['Couloirs dégagés', clear.length ? (clear.length === 16 ? 'tous' : clear.join(' ')) : '<span class="bad">aucun</span>']);
   if (r.bestAxis) rows.push(['Axe conseillé', `cap ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°` + (r.bestAxis.both ? '' : ' <span class="warn">(un seul côté)</span>')]);
