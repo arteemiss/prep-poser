@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#11161c" />
+  <title>Prep Poser</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+</head>
+<body>
+  <div id="map"></div>
+
+  <header id="top">
+    <form id="search" autocomplete="off">
+      <input id="q" type="search" placeholder="Adresse ou coordonnée (48.85, 2.35 / N48°51.4' E002°21.1')" enterkeyhint="search" />
+      <button type="button" id="gps" title="Ma position" aria-label="Ma position">⌖</button>
+      <button type="button" id="openSettings" title="Réglages" aria-label="Réglages">⚙</button>
+    </form>
+    <ul id="suggest" hidden></ul>
+    <div id="profileTag"></div>
+  </header>
+
+  <button id="baseToggle" class="fab">Satellite</button>
+  <div id="hint">Touchez la carte ou cherchez une adresse pour analyser une zone.</div>
+
+  <section id="sheet" hidden>
+    <div id="sheetHead">
+      <span id="verdict"></span>
+      <span id="coordTxt"></span>
+      <button id="toggleDetails" aria-label="Détails">▴</button>
+    </div>
+    <div id="details"></div>
+    <div id="sheetBtns">
+      <button id="open3d" class="primary">Vue 3D</button>
+      <button id="copyCoord">Copier la position</button>
+    </div>
+  </section>
+
+  <div id="busy" hidden><div class="spinner"></div><span id="busyTxt">Analyse…</span></div>
+
+  <dialog id="settings">
+    <form method="dialog" id="settingsForm">
+      <h2>Réglages aéronef</h2>
+      <label class="row">Profil
+        <select id="profileSel"></select>
+      </label>
+      <div id="fields"></div>
+      <fieldset>
+        <legend><label><input type="checkbox" id="ropeOn" /> Option corde lisse</label></legend>
+        <label class="row">Stationnaire max <span><input type="number" id="ropeMax" min="0" max="15" step="0.5" /> m</span></label>
+        <label class="row">Marge sous la machine <span><input type="number" id="ropeMargin" min="0" max="10" step="0.5" /> m</span></label>
+        <p class="small">Si le poser est impossible (muret, dévers, petit obstacle), l'app cherche si un stationnaire à cette hauteur ou moins reste dégagé.</p>
+      </fieldset>
+      <div class="btns">
+        <button type="button" id="saveAs">Enregistrer comme nouveau profil</button>
+        <button type="button" id="delProfile">Supprimer ce profil</button>
+        <button value="ok" class="primary">Valider</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="view3d" hidden>
+    <div id="v3dCanvas"></div>
+    <div id="v3dLegend"></div>
+    <button id="close3d" class="fab">✕ Carte</button>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

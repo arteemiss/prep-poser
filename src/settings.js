@@ -1,0 +1,32 @@
+/** Réglages aéronef, sauvegardés sur l'appareil (localStorage). */
+export const FIELDS = [
+  { key: 'diameter', label: 'Diamètre de la zone', unit: 'm', min: 10, max: 150, step: 1 },
+  { key: 'maxSlope', label: 'Dévers max', unit: '°', min: 1, max: 20, step: 0.5 },
+  { key: 'gabaritHeight', label: 'Hauteur du gabarit (volume machine)', unit: 'm', min: 2, max: 40, step: 1 },
+  { key: 'groundTol', label: 'Obstacle toléré au sol (herbe, cailloux)', unit: 'm', min: 0.1, max: 2, step: 0.1 },
+  { key: 'approachAngle', label: 'Pente des couloirs d\'approche', unit: '°', min: 2, max: 30, step: 1 },
+  { key: 'approachLength', label: 'Longueur des couloirs', unit: 'm', min: 30, max: 250, step: 10 },
+  { key: 'window3d', label: 'Diamètre étudié en relief et en 3D', unit: 'm', min: 150, max: 500, step: 10 },
+  { key: 'mapDiameter', label: 'Diamètre de recherche des lignes (carte)', unit: 'm', min: 300, max: 2000, step: 100 },
+  { key: 'lineBuffer', label: 'Alerte ligne électrique au-delà de la zone', unit: 'm', min: 0, max: 100, step: 5 },
+];
+
+export const DEFAULT_PROFILES = {
+  'Super Puma': { diameter: 50, maxSlope: 10, gabaritHeight: 10, groundTol: 0.5, approachAngle: 8, approachLength: 100, lineBuffer: 30, window3d: 300, mapDiameter: 1000,
+    rope: { enabled: false, maxHover: 15, margin: 3 } },
+};
+
+const KEY = 'prepposer.v1';
+export function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s && s.profiles && s.current && s.profiles[s.current]) return s;
+  } catch { /* rien */ }
+  return { current: 'Super Puma', profiles: structuredClone(DEFAULT_PROFILES), base: 'topo' };
+}
+export function saveState(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* plein ou privé */ } }
+export const currentSettings = (s) => {
+  const p = { ...DEFAULT_PROFILES['Super Puma'], ...s.profiles[s.current] };
+  p.rope = { ...DEFAULT_PROFILES['Super Puma'].rope, ...(s.profiles[s.current].rope || {}) };
+  return p;
+};

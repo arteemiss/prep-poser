@@ -1,0 +1,30 @@
+import { analyse, fitPlane } from '../src/analysis.js';
+import assert from 'node:assert';
+const S = { diameter: 50, maxSlope: 10, groundTol: 0.5, gabaritHeight: 10, approachAngle: 8, approachLength: 100, lineBuffer: 30, rope: { enabled: true, maxHover: 15, margin: 3 } };
+function grid(f, fh = () => 0, half = 150, res = 1) {
+  const n = Math.round(2 * half / res), mnt = new Float32Array(n * n), mnh = new Float32Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = -half + (j + .5) * res, y = half - (i + .5) * res; mnt[i * n + j] = f(x, y); mnh[i * n + j] = fh(x, y); }
+  return { n, res, half, mnt, mnh };
+}
+// 1. terrain plat dégagé
+let r = analyse(grid(() => 100), S, [], { fromDeg: 270 });
+assert.equal(r.verdict, 'favorable'); assert.ok(r.slope < 0.01); assert.equal(r.bestAxis.heading, 270);
+// 2. pente 15° vers l'est (descend vers l'est)
+const t15 = Math.tan(15 * Math.PI / 180);
+r = analyse(grid((x) => 100 - x * t15), S);
+assert.ok(Math.abs(r.slope - 15) < 0.1, r.slope); assert.ok(Math.abs(r.plane.downAz - 90) < 1, r.plane.downAz);
+assert.notEqual(r.verdict, 'favorable');
+// 3. muret 1 m dans la zone -> corde lisse ok
+r = analyse(grid(() => 100, (x, y) => (Math.abs(x - 5) < 0.6 && Math.abs(y) < 15 ? 1.2 : 0)), S);
+assert.ok(r.obstacleInZone); assert.equal(r.verdict, 'corde'); assert.ok(r.rope.hover >= 4 && r.rope.hover <= 5, r.rope.hover);
+// 4. arbre de 20 m dans la zone -> défavorable même en corde lisse (15 m max)
+r = analyse(grid(() => 100, (x, y) => (Math.hypot(x, y - 10) < 4 ? 20 : 0)), S);
+assert.equal(r.verdict, 'defavorable');
+// 5. ligne qui traverse la zone
+r = analyse(grid(() => 100), S, [{ pts: [[-200, 5], [200, 5]], kind: 'BT' }]);
+assert.ok(r.lineInZone); assert.equal(r.verdict, 'defavorable');
+// 6. forêt de 20 m au nord à 40 m du bord -> couloir N bloqué, S dégagé, vent du nord -> axe E/W ou S
+r = analyse(grid(() => 100, (x, y) => (y > 65 ? 20 : 0)), S, [], { fromDeg: 0 });
+assert.equal(r.sectors[0].clear, false); assert.equal(r.sectors[8].clear, true);
+assert.equal(r.verdict, 'favorable'); assert.ok(r.bestAxis.both); assert.notEqual(r.bestAxis.heading, 0);
+console.log('analysis OK', r.bestAxis);

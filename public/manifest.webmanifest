@@ -1,0 +1,3 @@
+{ "name": "Prep Poser", "short_name": "Prep Poser", "start_url": "./", "display": "standalone",
+  "background_color": "#11161c", "theme_color": "#11161c",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

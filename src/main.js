@@ -1,0 +1,278 @@
+import 'leaflet/dist/leaflet.css';
+import './style.css';
+import L from 'leaflet';
+import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName } from './geo.js';
+import { geocode, loadGrid, loadLines, loadWind } from './data.js';
+import { analyse } from './analysis.js';
+import { FIELDS, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
+
+const $ = (id) => document.getElementById(id);
+const DEMO = new URLSearchParams(location.search).has('demo');
+let state = loadState();
+let last = null; // { lat, lon, grid, lines, wind, result, linesInfo }
+
+/* ---------------- Carte ---------------- */
+const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([46.6, 2.4], 6);
+const bases = {
+  topo: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    maxNativeZoom: 17, maxZoom: 20, subdomains: 'abc',
+    attribution: '© OpenStreetMap, SRTM | style © OpenTopoMap (CC-BY-SA)' }),
+  sat: L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', {
+    maxNativeZoom: 19, maxZoom: 20, attribution: '© IGN Géoplateforme' }),
+};
+let base = state.base === 'sat' ? 'sat' : 'topo';
+bases[base].addTo(map);
+const setBaseLabel = () => { $('baseToggle').textContent = base === 'topo' ? 'Satellite' : 'Carte topo'; };
+setBaseLabel();
+$('baseToggle').onclick = () => {
+  map.removeLayer(bases[base]); base = base === 'topo' ? 'sat' : 'topo'; bases[base].addTo(map);
+  state.base = base; saveState(state); setBaseLabel();
+};
+const overlay = L.layerGroup().addTo(map);
+let gpsMarker = null;
+
+map.on('click', (e) => runAnalysis(e.latlng.lat, e.latlng.lng));
+
+/* ---------------- Recherche ---------------- */
+let suggestTimer = null;
+$('q').addEventListener('input', () => {
+  clearTimeout(suggestTimer);
+  const v = $('q').value.trim();
+  if (v.length < 4 || parseCoord(v) || DEMO) { $('suggest').hidden = true; return; }
+  suggestTimer = setTimeout(async () => {
+    try { showSuggest(await geocode(v)); } catch { /* hors ligne : on attend la validation */ }
+  }, 350);
+});
+$('search').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const v = $('q').value.trim(); if (!v) return;
+  $('q').blur();
+  const c = parseCoord(v);
+  if (c) return goTo(c[0], c[1]);
+  if (DEMO) return goTo(45.9, 6.1);
+  try {
+    busy('Recherche de l\'adresse…');
+    const res = await geocode(v); busy(false);
+    if (!res.length) return toast('Adresse introuvable.');
+    if (res.length === 1) return goTo(res[0].lat, res[0].lon);
+    showSuggest(res);
+  } catch { busy(false); toast('Recherche impossible (réseau ?). Essayez une coordonnée GPS.'); }
+});
+function showSuggest(list) {
+  const ul = $('suggest'); ul.innerHTML = '';
+  for (const s of list) {
+    const li = document.createElement('li'); li.textContent = s.label;
+    li.onclick = () => { ul.hidden = true; $('q').value = s.label; goTo(s.lat, s.lon); };
+    ul.appendChild(li);
+  }
+  ul.hidden = !list.length;
+}
+function goTo(lat, lon) { $('suggest').hidden = true; map.setView([lat, lon], 17); runAnalysis(lat, lon); }
+
+$('gps').onclick = () => {
+  if (!navigator.geolocation) return toast('GPS non disponible.');
+  busy('Recherche GPS…');
+  navigator.geolocation.getCurrentPosition((p) => {
+    busy(false);
+    const { latitude: la, longitude: lo, accuracy } = p.coords;
+    if (gpsMarker) map.removeLayer(gpsMarker);
+    gpsMarker = L.circleMarker([la, lo], { radius: 7, color: '#fff', weight: 2, fillColor: '#3b8eea', fillOpacity: 1 }).addTo(map)
+      .bindTooltip(`Vous (±${Math.round(accuracy)} m)`);
+    goTo(la, lo);
+  }, (err) => { busy(false); toast('Position GPS indisponible : ' + err.message); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+};
+
+/* ---------------- Analyse ---------------- */
+let runId = 0;
+async function runAnalysis(lat, lon) {
+  const id = ++runId;
+  $('hint').hidden = true;
+  if (!DEMO && !inMetropole(lat, lon)) return toast('Seule la France métropolitaine est couverte (données IGN).');
+  const s = currentSettings(state);
+  const half = Math.max(Math.ceil(s.diameter / 2 + 10), Math.round(s.window3d / 2)); // fenêtre relief/3D limitée (fluidité)
+  showSheetPending(lat, lon);
+  drawPending(lat, lon, s);
+  busy('Téléchargement du relief…');
+  try {
+    let grid, linesInfo, wind;
+    if (DEMO) {
+      const demo = await import('./demo.js');
+      ({ grid, linesInfo, wind } = demo.demoData(half));
+    } else {
+      const pWind = loadWind(lat, lon).catch(() => null);
+      const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 4, total: 4 }));
+      grid = await loadGrid(lat, lon, half, 1);
+      busy('Lignes électriques et vent…');
+      [linesInfo, wind] = await Promise.all([pLines, pWind]);
+    }
+    if (id !== runId) return;
+    const result = analyse(grid, s, linesInfo.lines, wind);
+    last = { lat, lon, grid, lines: linesInfo.lines, linesInfo, wind, result, settings: s, half };
+    busy(false);
+    if (!result.ok) { toast(result.error); return; }
+    draw(last); showSheet(last);
+    // précharge discrètement le module 3D pour qu'il s'ouvre vite
+    (window.requestIdleCallback || setTimeout)(() => import('./view3d.js').catch(() => {}));
+  } catch (e) {
+    if (id !== runId) return;
+    busy(false); showSheetError(e.message || String(e));
+  }
+}
+
+/* ---------------- Dessin sur la carte ---------------- */
+const COLORS = { favorable: '#2fbf6b', corde: '#f0a32b', defavorable: '#e5484d' };
+const LINE_COLORS = { HTB: '#d61f69', HTA: '#ff7a00', BT: '#ffd400', '?': '#ffd400' };
+const localToLL = (lat, lon) => { const [x0, y0] = toL93(lat, lon); return (x, y) => fromL93(x0 + x, y0 + y); };
+
+function drawPending(lat, lon, s) {
+  overlay.clearLayers();
+  L.circle([lat, lon], { radius: s.diameter / 2, color: '#fff', weight: 2, dashArray: '6 6', fill: false }).addTo(overlay);
+}
+
+function windIcon(fromDeg, kt) {
+  // la flèche pointe là où va le vent (fromDeg + 180)
+  const rot = (fromDeg + 180) % 360;
+  const html = `<svg width="90" height="90" viewBox="-45 -45 90 90" style="transform:rotate(${rot}deg)">
+    <g stroke="#0b3d91" stroke-width="2" fill="#4fa3ff"><path d="M-6,30 L-6,-8 L-16,-8 L0,-34 L16,-8 L6,-8 L6,30 Z"/></g></svg>
+    <div style="position:absolute;top:66px;left:0;width:90px;text-align:center;font:600 13px system-ui;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000">${Math.round(kt)} kt / ${String(Math.round(fromDeg)).padStart(3, '0')}°</div>`;
+  return L.divIcon({ className: 'wind-icon', html, iconSize: [90, 90], iconAnchor: [45, 45] });
+}
+
+function draw(d) {
+  overlay.clearLayers();
+  const { lat, lon, result: r, settings: s } = d;
+  const ll = localToLL(lat, lon), col = COLORS[r.verdict];
+  // lignes électriques
+  for (const l of d.lines) {
+    L.polyline(l.pts.map(([x, y]) => ll(x, y)), { color: LINE_COLORS[l.kind] || '#ffd400', weight: 4, opacity: 0.95 })
+      .bindTooltip(`Ligne ${l.kind} (${l.src}) à ${Math.round(l.dist)} m`).addTo(overlay);
+  }
+  // couloirs dégagés / bloqués : petites marques autour de la zone
+  for (const sec of r.sectors) {
+    const rad = sec.az * Math.PI / 180, r1 = r.R + 4, r2 = r.R + (sec.clear ? 22 : 12);
+    L.polyline([ll(r1 * Math.sin(rad), r1 * Math.cos(rad)), ll(r2 * Math.sin(rad), r2 * Math.cos(rad))],
+      { color: sec.clear ? '#2fbf6b' : '#e5484d', weight: sec.clear ? 5 : 4, opacity: 0.9 })
+      .bindTooltip(`${azName(sec.az)} : ${sec.clear ? 'dégagé' : 'bloqué (' + sec.blockedBy + ')'}`).addTo(overlay);
+  }
+  // zone
+  L.circle([lat, lon], { radius: r.R, color: col, weight: 3, fillColor: col, fillOpacity: 0.18 }).addTo(overlay);
+  // axe conseillé : flèche d'approche (arrive de l'opposé du cap)
+  if (r.bestAxis) {
+    const h = r.bestAxis.heading * Math.PI / 180, L1 = r.R + s.approachLength * 0.6;
+    const from = ll(-L1 * Math.sin(h), -L1 * Math.cos(h)), to = ll(r.R * 0.3 * Math.sin(h), r.R * 0.3 * Math.cos(h));
+    L.polyline([from, to], { color: '#fff', weight: 3, dashArray: '10 6' }).addTo(overlay)
+      .bindTooltip(`Axe conseillé : cap ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°`);
+  }
+  // vent
+  if (d.wind) {
+    const off = r.R + 45; L.marker(ll(-off * 0.7, off * 0.7), { icon: windIcon(d.wind.fromDeg, d.wind.speedKt), interactive: false }).addTo(overlay);
+  }
+}
+
+/* ---------------- Panneau résultat ---------------- */
+function showSheetPending(lat, lon) {
+  $('sheet').hidden = false; document.body.classList.add('sheet-open');
+  $('verdict').className = 'pending'; $('verdict').textContent = 'Analyse…';
+  $('coordTxt').textContent = fmtDM(lat, lon);
+  $('details').innerHTML = ''; $('open3d').disabled = true;
+}
+function showSheetError(msg) {
+  $('verdict').className = 'defavorable'; $('verdict').textContent = 'Erreur';
+  $('details').innerHTML = `<p>${esc(msg)}</p><p class="small">Vérifiez le réseau puis touchez à nouveau la carte.</p>`;
+  $('sheet').classList.remove('collapsed');
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const LABELS = { favorable: 'FAVORABLE', corde: 'CORDE LISSE', defavorable: 'DÉFAVORABLE' };
+
+function showSheet(d) {
+  const { result: r, settings: s, grid, wind, linesInfo } = d;
+  $('verdict').className = r.verdict; $('verdict').textContent = LABELS[r.verdict];
+  $('open3d').disabled = false;
+  const cls = (ok) => (ok ? 'ok' : 'bad');
+  const rows = [];
+  rows.push(['Dévers', `<span class="${cls(r.slope <= s.maxSlope)}">${r.slope.toFixed(1)}° / ${s.maxSlope}°</span>` + (r.slope > 1 ? ` <span class="small">pente vers ${azName(r.plane.downAz)}</span>` : '')]);
+  rows.push(['Obstacles dans la zone', r.obstacleInZone ? `<span class="bad">${Math.round(r.obstacleArea)} m², max ${r.obstacleMax.toFixed(1)} m</span>` : '<span class="ok">aucun</span>']);
+  rows.push(['Ligne électrique la plus proche', Number.isFinite(r.nearestLine) ? `<span class="${r.lineInZone ? 'bad' : r.lineNear.length ? 'warn' : 'ok'}">${Math.round(r.nearestLine)} m</span>` : '<span class="ok">aucune connue</span>']);
+  const clear = r.sectors.filter((x) => x.clear).map((x) => azName(x.az));
+  rows.push(['Couloirs dégagés', clear.length ? (clear.length === 16 ? 'tous' : clear.join(' ')) : '<span class="bad">aucun</span>']);
+  if (r.bestAxis) rows.push(['Axe conseillé', `cap ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°` + (r.bestAxis.both ? '' : ' <span class="warn">(un seul côté)</span>')]);
+  if (wind) rows.push(['Vent 0-100 m', `${String(Math.round(wind.fromDeg)).padStart(3, '0')}° / ${Math.round(wind.speedKt)} kt <span class="small">(${wind.levels.map((l) => `${l.h} m : ${Math.round(l.dir)}°/${Math.round(l.speed)}`).join(', ')})</span>`]);
+  else rows.push(['Vent', '<span class="warn">indisponible</span>']);
+  if (r.rope) rows.push(['Corde lisse', r.rope.feasible ? `<span class="ok">stationnaire ≈ ${r.rope.hover} m</span>` : `<span class="bad">il faudrait ≈ ${Math.ceil(r.rope.needHover)} m (max ${s.rope.maxHover} m)</span>`]);
+  let html = '<table>' + rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('') + '</table>';
+  if (r.reasons.length) html += '<ul class="bad">' + r.reasons.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>';
+  if (s.diameter / 2 + s.approachLength > grid.half) r.warnings.push(`Couloirs analysés seulement jusqu'à ${Math.round(grid.half - s.diameter / 2)} m (diamètre étudié ${s.window3d} m)`);
+  if (r.warnings.length) html += '<ul class="warn">' + r.warnings.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>';
+  const lf = linesInfo.failed ? ` · ${linesInfo.failed}/${linesInfo.total} source(s) de lignes injoignable(s)` : '';
+  html += `<p class="small">Relief : ${esc(grid.source)}${lf}. Lignes : Enedis, RTE, OpenStreetMap (hauteurs non connues). Aide à la préparation seulement : la reconnaissance visuelle reste obligatoire.</p>`;
+  $('details').innerHTML = html;
+}
+$('toggleDetails').onclick = () => $('sheet').classList.toggle('collapsed');
+$('copyCoord').onclick = async () => {
+  if (!last) return;
+  const txt = `${fmtDM(last.lat, last.lon)} (${last.lat.toFixed(5)}, ${last.lon.toFixed(5)})`;
+  try { await navigator.clipboard.writeText(txt); toast('Position copiée'); } catch { toast(txt); }
+};
+
+/* ---------------- Vue 3D (chargée à la demande) ---------------- */
+let view3d = null;
+$('open3d').onclick = async () => {
+  if (!last || !last.result.ok) return;
+  $('view3d').hidden = false;
+  busy('Préparation 3D…');
+  try {
+    const mod = await import('./view3d.js');
+    view3d?.dispose();
+    view3d = mod.createView($('v3dCanvas'), $('v3dLegend'), last, DEMO);
+  } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
+  busy(false);
+};
+$('close3d').onclick = () => { $('view3d').hidden = true; view3d?.dispose(); view3d = null; };
+
+/* ---------------- Réglages ---------------- */
+function fillSettings() {
+  const sel = $('profileSel'); sel.innerHTML = '';
+  for (const name of Object.keys(state.profiles)) { const o = new Option(name, name); o.selected = name === state.current; sel.add(o); }
+  const s = currentSettings(state);
+  $('fields').innerHTML = FIELDS.map((f) => `<label class="row">${f.label} <span><input type="number" data-k="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}" value="${s[f.key]}"/> ${f.unit}</span></label>`).join('');
+  $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
+  $('delProfile').disabled = Object.keys(state.profiles).length < 2;
+}
+function readSettings() {
+  const p = {};
+  for (const inp of $('fields').querySelectorAll('input')) {
+    const f = FIELDS.find((x) => x.key === inp.dataset.k); let v = parseFloat(inp.value);
+    if (!Number.isFinite(v)) v = DEFAULT_PROFILES['Super Puma'][f.key];
+    p[f.key] = Math.min(f.max, Math.max(f.min, v));
+  }
+  p.rope = { enabled: $('ropeOn').checked, maxHover: Math.min(15, Math.max(0, +$('ropeMax').value || 0)), margin: Math.max(0, +$('ropeMargin').value || 0) };
+  return p;
+}
+const updateTag = () => { const s = currentSettings(state); $('profileTag').textContent = `${state.current} · Ø ${s.diameter} m · dévers ${s.maxSlope}°${s.rope.enabled ? ` · corde lisse ≤ ${s.rope.maxHover} m` : ''}`; };
+$('openSettings').onclick = () => { fillSettings(); $('settings').showModal(); };
+$('profileSel').onchange = () => { state.current = $('profileSel').value; fillSettings(); };
+$('saveAs').onclick = () => {
+  const name = prompt('Nom du profil (ex. : EC145, Écureuil) :'); if (!name) return;
+  state.profiles[name.trim()] = readSettings(); state.current = name.trim(); saveState(state); fillSettings();
+};
+$('delProfile').onclick = () => {
+  if (Object.keys(state.profiles).length < 2) return;
+  delete state.profiles[state.current]; state.current = Object.keys(state.profiles)[0]; saveState(state); fillSettings();
+};
+$('settings').addEventListener('close', () => {
+  if ($('settings').returnValue !== 'ok') return;
+  state.profiles[state.current] = readSettings(); saveState(state); updateTag();
+  if (last) runAnalysis(last.lat, last.lon);
+});
+updateTag();
+
+/* ---------------- Divers ---------------- */
+function busy(msg) { $('busy').hidden = !msg; if (msg) $('busyTxt').textContent = msg; }
+let toastTimer;
+function toast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; Object.assign(t.style, { position: 'absolute', zIndex: 3000, left: '50%', top: '120px', transform: 'translateX(-50%)', background: '#000d', padding: '10px 14px', borderRadius: '10px', maxWidth: '90%' }); document.body.appendChild(t); }
+  t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+}
+if ('serviceWorker' in navigator && !import.meta.env.DEV) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if (DEMO) { toast('Mode démo : données fictives'); setTimeout(() => goTo(45.9, 6.1), 300); }
