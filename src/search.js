@@ -50,6 +50,26 @@ function rasterSeg(mask, g, ax, ay, bx, by) {
     if (i >= 0 && j >= 0 && i < g.n && j < g.n) mask[i * g.n + j] = 1;
   }
 }
+/** Marque les cellules à moins de w mètres d'une polyligne (routes, voies ferrées). */
+export function rasterBand(mask, g, pts, w) {
+  const r = Math.ceil(w / g.res), r2 = (w / g.res) ** 2;
+  const mark = (x, y) => {
+    const jc = Math.floor((x + g.half) / g.res), ic = Math.floor((g.half - y) / g.res);
+    if (ic < -r || jc < -r || ic >= g.n + r || jc >= g.n + r) return;
+    for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++) {
+      if (di * di + dj * dj > r2) continue;
+      const i = ic + di, j = jc + dj;
+      if (i >= 0 && j >= 0 && i < g.n && j < g.n) mask[i * g.n + j] = 1;
+    }
+  };
+  const step = Math.max(g.res, w / 2);
+  for (let p = 0; p < pts.length; p++) {
+    if (p === 0) { mark(...pts[0]); continue; }
+    const [ax, ay] = pts[p - 1], [bx, by] = pts[p], k = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+    for (let t = 1; t <= k; t++) mark(ax + (bx - ax) * t / k, ay + (by - ay) * t / k);
+  }
+}
+
 /** Remplit des polygones (eau) : balayage ligne par ligne. rings = [[[x,y],…], …] en repère local. */
 export function rasterPolys(mask, g, rings) {
   for (const ring of rings) {
@@ -77,9 +97,10 @@ export function rasterPolys(mask, g, rings) {
  * @param s réglages du profil (diameter, maxSlope, groundTol, rope…)
  * @param lines lignes électriques en repère local
  * @param water polygones d'eau en repère local (anneaux)
+ * @param bands bandes interdites [{pts, w}] (autoroutes, 4 voies, voies ferrées), w = demi-largeur (m)
  * @returns {candidates:[{x,y,dist,az,kind:'poser'|'corde',slope,freeR,score}], stats}
  */
-export function findCandidates(g, s, lines = [], water = [], radius = 500, maxN = 8) {
+export function findCandidates(g, s, lines = [], water = [], radius = 500, maxN = 8, bands = []) {
   const { n, res } = g, R = s.diameter / 2, N = n * n;
   const soft = new Uint8Array(N), hard = new Uint8Array(N);
   // ruptures de pente nettes (talus, murets, fossés) : gradient sur ~2 mailles
@@ -101,6 +122,7 @@ export function findCandidates(g, s, lines = [], water = [], radius = 500, maxN 
     for (let p = 1; p < l.pts.length; p++) { rasterSeg(soft, g, ...l.pts[p - 1], ...l.pts[p]); rasterSeg(hard, g, ...l.pts[p - 1], ...l.pts[p]); }
   }
   if (water.length) { rasterPolys(soft, g, water); rasterPolys(hard, g, water); }
+  for (const b of bands) { rasterBand(soft, g, b.pts, b.w); rasterBand(hard, g, b.pts, b.w); }
 
   const dSoft = distanceMap(soft, n), dHard = ropeH >= 0 ? distanceMap(hard, n) : null;
 
