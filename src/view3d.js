@@ -262,7 +262,7 @@ export function createView(el, legend, d, demo, formats = ['dm'], detailed = fal
   return {
     dispose() {
       alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); controls.dispose();
-      scene.traverse((o) => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } });
+      scene.traverse((o) => { o.geometry?.dispose(); for (const m of [].concat(o.material || [])) { m.map?.dispose?.(); m.dispose?.(); } });
       renderer.dispose(); el.innerHTML = '';
     },
   };

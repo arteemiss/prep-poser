@@ -372,12 +372,12 @@ $('open3d').onclick = async () => {
       throw err;
     }
     sessionStorage.removeItem('pp-reloaded');
-    view3d?.dispose();
+    try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
     view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats, !!state.detailed3d);
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
   busy(false);
 };
-$('close3d').onclick = () => { $('view3d').hidden = true; view3d?.dispose(); view3d = null; };
+$('close3d').onclick = () => { $('view3d').hidden = true; try { view3d?.dispose(); } catch { /* rien */ } view3d = null; };
 
 /* ---------------- Réglages ---------------- */
 function fillSettings() {
