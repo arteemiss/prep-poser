@@ -86,3 +86,11 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 #roofToggle { width: 100%; margin-bottom: 6px; min-height: 40px; }
 #detail3d { left: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); }
 #detail3d.on { background: #3b8eea; border-color: #3b8eea; color: #fff; }
+#searchBtn { right: 8px; top: calc(170px + env(safe-area-inset-top)); }
+#searchList { list-style: none; padding: 0; margin: 4px 0; }
+#searchList li { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid #2a343f; cursor: pointer; }
+#searchList li:active { background: #26313c; }
+#searchList .num { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #000; flex-shrink: 0; }
+#searchList .nm { flex: 1; min-width: 0; font-size: 14px; }
+.dz-num { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #000; display: flex; align-items: center; justify-content: center; font: 700 14px system-ui; color: #000; box-shadow: 0 0 4px #000; }
+#backToList { width: 100%; margin-bottom: 6px; min-height: 40px; }

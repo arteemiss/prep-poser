@@ -231,3 +231,19 @@ export async function loadBuildingAt(lat, lon) {
   const gm = f.geometry, poly = gm.type === 'Polygon' ? gm.coordinates : gm.coordinates[0];
   return { ring: poly[0].map(([x, y]) => [x - x0, y - y0]), props: f.properties || {} };
 }
+
+/** Surfaces d'eau IGN (BD TOPO) dans la fenêtre, en repère local : le LiDAR rend un lac parfaitement plat. */
+export async function loadWater(lat, lon, half) {
+  const [x0, y0] = toL93(lat, lon);
+  const bb = [x0 - half, y0 - half, x0 + half, y0 + half].map((v) => v.toFixed(1)).join(',');
+  const url = `${GPF}/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:surface_hydrographique`
+    + `&SRSNAME=EPSG:2154&BBOX=${bb},urn:ogc:def:crs:EPSG::2154&OUTPUTFORMAT=application/json&COUNT=1000`;
+  const j = await (await fetchT(url, 15000)).json();
+  const rings = [];
+  for (const f of j.features || []) {
+    const gm = f.geometry; if (!gm) continue;
+    const polys = gm.type === 'Polygon' ? [gm.coordinates] : gm.type === 'MultiPolygon' ? gm.coordinates : [];
+    for (const p of polys) rings.push(p[0].map(([x, y]) => [x - x0, y - y0]));
+  }
+  return rings;
+}
