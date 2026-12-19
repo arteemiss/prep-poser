@@ -219,7 +219,8 @@ export function analyse(g, s, lines = [], wind = null) {
   if (res.lineInZone) res.reasons.push('Ligne électrique au-dessus de la zone');
   if (roof && res.voidArea > 2) res.reasons.push(`Zone plus grande que le toit (≈${Math.round(res.voidArea)} m² dans le vide)`);
   if (!roof && onBuilding > 3) res.warnings.push(`Point touché sur un bâtiment ou un arbre (${onBuilding.toFixed(0)} m) : essayer « Poser sur le toit »`);
-  if (!res.anyClearSector) res.reasons.push('Aucun couloir d\'approche dégagé');
+  // contrainte de couloir optionnelle (réglage) : sans elle, approche/départ vertical supposé possible
+  if (!res.anyClearSector) (s.requireCorridor ? res.reasons : res.warnings).push(s.requireCorridor ? 'Aucun couloir d\'approche dégagé' : 'Aucun couloir d\'approche dégagé : approche et départ verticaux');
   if (res.localSlope > s.maxSlope + 15 && okSlope && !res.obstacleInZone) res.warnings.push(`Rupture de pente locale (${res.localSlope.toFixed(0)}°) : talus, fossé ou muret possible`);
   if (res.lineNear.length) res.warnings.push(`Ligne électrique à ${Math.round(res.nearestLine)} m du centre`);
   if (!g.mnh) res.warnings.push('Hauteur des obstacles (bâti, arbres) indisponible ici : vérifier visuellement');
@@ -232,7 +233,7 @@ export function analyse(g, s, lines = [], wind = null) {
   if (s.rope && s.rope.enabled) {
     const need = ropeMax + s.rope.margin;
     const hover = Math.max(0, Math.round(need * 2) / 2);
-    const feasible = !res.lineInZone && res.anyClearSector && need <= s.rope.maxHover;
+    const feasible = !res.lineInZone && (res.anyClearSector || !s.requireCorridor) && need <= s.rope.maxHover;
     res.rope = { needHover: need, hover, feasible };
   }
 

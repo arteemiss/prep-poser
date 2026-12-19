@@ -20,6 +20,7 @@ export const QUALITY = {
 
 export const DEFAULT_PROFILES = {
   'Super Puma': { diameter: 50, maxSlope: 10, gabaritHeight: 10, groundTol: 0.5, approachAngle: 8, approachLength: 100, lineBuffer: 30, window3d: 300, mapDiameter: 1000,
+    requireCorridor: false,
     rope: { enabled: false, maxHover: 15, margin: 3 } },
 };
 

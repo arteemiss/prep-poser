@@ -357,6 +357,7 @@ function fillSettings() {
   $('fields').innerHTML = FIELDS.map((f) => `<label class="row">${f.label} <span><input type="number" data-k="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}" value="${s[f.key]}"/> ${f.unit}</span></label>`).join('');
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/> ${f.label}</label>`).join('');
+  $('corrOn').checked = !!s.requireCorridor;
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
   $('delProfile').disabled = Object.keys(state.profiles).length < 2;
 }
@@ -367,6 +368,7 @@ function readSettings() {
     if (!Number.isFinite(v)) v = DEFAULT_PROFILES['Super Puma'][f.key];
     p[f.key] = Math.min(f.max, Math.max(f.min, v));
   }
+  p.requireCorridor = $('corrOn').checked;
   p.rope = { enabled: $('ropeOn').checked, maxHover: Math.min(15, Math.max(0, +$('ropeMax').value || 0)), margin: Math.max(0, +$('ropeMargin').value || 0) };
   return p;
 }
@@ -421,7 +423,7 @@ $('shareDz').onclick = async () => {
   if (!last || !last.result.ok) return;
   const { result: r, settings: s, wind } = last;
   const name = lastLabel || 'DZ';
-  const cfg = {}; for (const f of FIELDS) cfg[f.key] = s[f.key]; cfg.rope = s.rope; cfg.roof = !!s.roof;
+  const cfg = {}; for (const f of FIELDS) cfg[f.key] = s[f.key]; cfg.rope = s.rope; cfg.requireCorridor = !!s.requireCorridor; cfg.roof = !!s.roof;
   const url = `${location.origin}${location.pathname}?dz=${last.lat.toFixed(6)},${last.lon.toFixed(6)}&n=${encodeURIComponent(name)}&pn=${encodeURIComponent(state.current)}&c=${b64u(cfg)}`;
   const lines = [
     `🚁 ${name} : ${LABELS[r.verdict]}`,

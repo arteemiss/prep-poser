@@ -36,4 +36,10 @@ assert.ok(Math.abs(r.plane.z(0, 0) - 112) < 0.1, r.plane.z(0, 0)); assert.ok(r.v
 assert.ok(r.freeDiameter >= 28 && r.freeDiameter <= 31, r.freeDiameter);
 r = analyse(grid(() => 100, bld), { ...S, diameter: 25, roof: true, rope: { enabled: false } });
 assert.equal(r.verdict, 'favorable', JSON.stringify(r.reasons));
+// 8. cuvette : forêt haute tout autour à 30 m du bord -> aucun couloir ; favorable sans contrainte, défavorable avec
+const bowl = (x, y) => (Math.hypot(x, y) > 55 ? 25 : 0);
+r = analyse(grid(() => 100, bowl), { ...S, rope: { enabled: false } });
+assert.equal(r.anyClearSector, false); assert.equal(r.verdict, 'favorable');
+r = analyse(grid(() => 100, bowl), { ...S, requireCorridor: true, rope: { enabled: false } });
+assert.equal(r.verdict, 'defavorable');
 console.log('analysis OK', r.bestAxis, r.freeDiameter);
