@@ -152,17 +152,11 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   }
   // nord
   scene.add(label('N', new THREE.Vector3(0, ground(0, g.half * 0.9) + 15, -g.half * 0.9), 0xffffff));
-  // toit sous le point (mode toit ou corde lisse) : étiquette + édicules « accès probable »
+  // toit sous le point (mode toit ou corde lisse) : étiquette pente + matériau
   const ri = r.roofInfo;
   if (ri && (r.roof || ri.building)) {
     const hc = sampleTop(0, 0);
     scene.add(label(`Toit ${ri.slope.toFixed(0)}°${ri.material ? ' · ' + ri.material : ''}`, new THREE.Vector3(0, hc + s.gabaritHeight + (hover || 0) + 10, 0), 0xffffff));
-    for (const e of ri.edicules) {
-      const top = sampleTop(e.x, e.y);
-      const pin = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 8), new THREE.MeshBasicMaterial({ color: 0xb36bff, depthTest: false }));
-      pin.position.set(e.x, top + 3, -e.y); pin.renderOrder = 5; scene.add(pin);
-      scene.add(label('Accès ?', new THREE.Vector3(e.x, top + 8, -e.y), 0xd9b3ff));
-    }
   }
 
   legend.innerHTML = `<div class="small">Relief : ${g.source} · maille ${g.res * step} m</div>` + `<div><i style="background:#${VCOL[r.verdict].toString(16).padStart(6, '0')}"></i>Gabarit Ø ${s.diameter} m × ${s.gabaritHeight} m${hover ? ` à ${hover} m (corde lisse)` : ''}</div>`

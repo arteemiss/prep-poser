@@ -38,10 +38,11 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
   tiles.errorTarget = 6; // détail un peu supérieur au réglage par défaut, autour du point regardé
   tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer);
   scene.add(tiles.group);
-  let failed = false;
+  let failed = false, lastErr = '';
   tiles.addEventListener('load-error', (e) => {
-    if (failed) return; failed = true;
     const msg = String(e?.error?.message || e?.error || '');
+    lastErr = msg.slice(0, 90) + (e?.url ? ' @' + String(e.url).replace(/^https?:\/\//, '').replace(/[?#].*/, '').slice(0, 45) : '');
+    if (failed) return; failed = true;
     onError(/40[013]|token|unauthor/i.test(msg) ? 'Google 3D refusé : vérifiez le jeton Cesium ion (réglages ⚙), ou quota du mois atteint.' : 'Google 3D : erreur de chargement (' + msg.slice(0, 80) + ')');
   });
 
@@ -70,12 +71,17 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
     gab.visible = true; placed = true;
   };
 
+  const diag = document.createElement('div');
+  diag.style.cssText = 'position:absolute;left:8px;right:8px;bottom:calc(26px + env(safe-area-inset-bottom));font-size:11px;color:#fff;background:rgba(0,0,0,.55);padding:3px 6px;border-radius:6px;pointer-events:none';
+  el.appendChild(diag);
   let raf = 0, alive = true;
   const loop = (t) => {
     if (!alive) return;
     controls.update(); camera.updateMatrixWorld(); tiles.update(); place(t || 0);
     renderer.render(scene, camera);
-    if (attrEl) { const a = tiles.getAttributions().map((x) => x.value).filter((v) => typeof v === 'string'); attrEl.textContent = 'Google' + (a.length ? ' · ' + [...new Set(a)].join(' · ') : '') + ` · tuiles ${tiles.visibleTiles.size}`; }
+    if (attrEl) { const a = tiles.getAttributions().map((x) => x.value).filter((v) => typeof v === 'string'); attrEl.textContent = 'Google' + (a.length ? ' · ' + [...new Set(a)].join(' · ') : '') + ` · tuiles ${tiles.visibleTiles.size}`;
+      const st = tiles.stats, root = String(tiles.rootURL || '').replace(/^https?:\/\//, '').replace(/[?#].*/, '').slice(0, 40);
+      if (diag) diag.textContent = `Diagnostic : source ${root || '?'} · chargées ${st.loaded} · en cours ${st.queued + st.downloading + st.parsing} · échecs ${st.failed} · champ ${st.inFrustum}/${st.used} · sol ${placed ? Math.round(controls.target.y) + ' m' : '?'} · cam ${Math.round(camera.position.y)} m` + (lastErr ? ` · erreur : ${lastErr}` : ''); }
     raf = requestAnimationFrame(loop);
   };
   loop();

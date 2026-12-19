@@ -5,7 +5,7 @@ import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName, COORD_FORMATS, 
 import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater } from './data.js';
 import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
-import { decodeRoof, findEdicules } from './roof.js';
+import { decodeRoof } from './roof.js';
 import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -211,10 +211,6 @@ function draw(d) {
     L.polyline([from, to], { color: '#fff', weight: 3, dashArray: '10 6' }).addTo(overlay)
       .bindTooltip(`Axe conseillé : cap ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°`);
   }
-  // édicules (accès probable au toit)
-  if (r.roofInfo) for (const e of r.roofInfo.edicules) {
-    L.circleMarker(ll(e.x, e.y), { radius: 6, color: '#000', weight: 1, fillColor: '#b36bff', fillOpacity: 1 }).bindTooltip('Édicule : accès probable').addTo(overlay);
-  }
   // vent
   if (d.wind) {
     const off = r.R + 45; L.marker(ll(-off * 0.7, off * 0.7), { icon: windIcon(d.wind.fromDeg, d.wind.speedKt), interactive: false }).addTo(overlay);
@@ -251,9 +247,6 @@ function showSheet(d) {
     rows.push(['Toit', `pente ${ri.slope.toFixed(1)}° (${ri.slope < 5 ? 'toit-terrasse' : 'toit en pente'})`]);
     rows.push(['Matériau (cadastre, IGN)', ri.material ? esc(ri.material) : '<span class="small">non renseigné</span>']);
     if (ri.height || ri.floors) rows.push(['Bâtiment', [ri.height ? `${Math.round(ri.height)} m` : '', ri.floors ? `${ri.floors} étages` : '', ri.usage ? esc(ri.usage) : ''].filter(Boolean).join(' · ')]);
-    rows.push(['Accès probable (édicules)', ri.edicules.length
-      ? ri.edicules.map((e) => `${Math.round(Math.hypot(e.x, e.y))} m ${azName((Math.atan2(e.x, e.y) * 180 / Math.PI + 360) % 360)} (${Math.round(e.area)} m²)`).join('<br>') + '<br><span class="small">indice LiDAR à confirmer sur la photo</span>'
-      : '<span class="small">aucun repéré</span>']);
   }
   rows.push(['Diamètre dégagé autour du point', `${r.freeDiameter >= r.R * 6 - 1 ? '> ' : '≈ '}${Math.round(r.freeDiameter)} m`]);
   rows.push(['Lignes trouvées (Ø ' + fmtDist(s.mapDiameter) + ')', String(d.lines.length)]);
@@ -295,7 +288,6 @@ async function attachRoofInfo(d, quiet) {
     height: bld ? bld.props.hauteur : null,
     usage: bld ? bld.props.usage_1 : null,
     building: !!bld || DEMO,
-    edicules: findEdicules(d.grid, rr.plane, bld ? bld.ring : null),
   };
 }
 const wantsAutoRoof = (d) => d.result.ok && !d.result.roof && d.settings.rope && d.settings.rope.enabled && d.result.onBuilding > 3;
