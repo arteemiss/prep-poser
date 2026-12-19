@@ -56,15 +56,21 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
     gab.add(new THREE.ArrowHelper(dir, dir.clone().multiplyScalar(-len / 2).add(new THREE.Vector3(0, s.gabaritHeight + 25, 0)), len, 0x1d6fe0, len * 0.3, len * 0.18));
   }
   // Les tuiles grossières arrivent d'abord (surface approximative), puis les fines : on recale le gabarit
-  // et la caméra (même décalage, pour ne pas se retrouver à regarder le ciel) pendant les 40 premières secondes.
+  // et la caméra (même décalage) pendant la première minute.
+  const y0 = r.roof && Number.isFinite(g.mnh?.[k * g.n + k]) ? g.mnh[k * g.n + k] : 0; // sol, ou toit en mode toit (LiDAR)
+  gab.position.y = y0 + s.gabaritHeight / 2 + 0.2; gab.visible = true;
+  controls.target.y = y0; camera.position.y += y0;
   const ray = new THREE.Raycaster(); let placed = false, lastTry = 0, t0 = -1;
   const place = (t) => {
     if (t0 < 0) t0 = t;
-    if (t - lastTry < 700 || (placed && t - t0 > 40000)) return; lastTry = t;
-    ray.set(new THREE.Vector3(0, 6000, 0), new THREE.Vector3(0, -1, 0));
+    if (t - lastTry < 700 || t - t0 > 60000) return; lastTry = t;
+    ray.set(new THREE.Vector3(0, y0 + 40, 0), new THREE.Vector3(0, -1, 0));
     const hit = ray.intersectObject(tiles.group, true)[0];
     if (!hit) return;
     const y = hit.point.y, dy = y - controls.target.y;
+    // le repère est déjà calé sur l'altitude IGN du point (y ≈ 0 au sol, ou hauteur du toit) : on ignore
+    // les tuiles grossières du globe (surface fausse de plusieurs km) et on n'accepte qu'un recalage fin
+    if (Math.abs(y - y0) > 80) return;
     if (placed && Math.abs(dy) < 0.3) return;
     gab.position.y = y + s.gabaritHeight / 2 + 0.2;
     controls.target.y += dy; camera.position.y += dy;
