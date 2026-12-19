@@ -33,6 +33,10 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     const j = Math.min(g.n - 1, Math.max(0, Math.floor((x + g.half) / g.res))), i = Math.min(g.n - 1, Math.max(0, Math.floor((g.half - y) / g.res)));
     const v = g.mnt[i * g.n + j]; return Number.isFinite(v) ? v - zc : 0;
   };
+  const sampleTop = (x, y) => { // sol + sursol (toit, arbre)
+    const j = Math.min(g.n - 1, Math.max(0, Math.floor((x + g.half) / g.res))), i = Math.min(g.n - 1, Math.max(0, Math.floor((g.half - y) / g.res)));
+    const h = g.mnh ? g.mnh[i * g.n + j] : 0; return ground(x, y) + (Number.isFinite(h) ? h : 0);
+  };
 
   // --- surface ---
   // sol + sursol (LiDAR) en une surface lissée, drapée de la photo aérienne.
@@ -148,6 +152,18 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   }
   // nord
   scene.add(label('N', new THREE.Vector3(0, ground(0, g.half * 0.9) + 15, -g.half * 0.9), 0xffffff));
+  // toit sous le point (mode toit ou corde lisse) : étiquette + édicules « accès probable »
+  const ri = r.roofInfo;
+  if (ri && (r.roof || ri.building)) {
+    const hc = sampleTop(0, 0);
+    scene.add(label(`Toit ${ri.slope.toFixed(0)}°${ri.material ? ' · ' + ri.material : ''}`, new THREE.Vector3(0, hc + s.gabaritHeight + (hover || 0) + 10, 0), 0xffffff));
+    for (const e of ri.edicules) {
+      const top = sampleTop(e.x, e.y);
+      const pin = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 8), new THREE.MeshBasicMaterial({ color: 0xb36bff, depthTest: false }));
+      pin.position.set(e.x, top + 3, -e.y); pin.renderOrder = 5; scene.add(pin);
+      scene.add(label('Accès ?', new THREE.Vector3(e.x, top + 8, -e.y), 0xd9b3ff));
+    }
+  }
 
   legend.innerHTML = `<div class="small">Relief : ${g.source} · maille ${g.res * step} m</div>` + `<div><i style="background:#${VCOL[r.verdict].toString(16).padStart(6, '0')}"></i>Gabarit Ø ${s.diameter} m × ${s.gabaritHeight} m${hover ? ` à ${hover} m (corde lisse)` : ''}</div>`
     + (r.bestAxis ? '<div><i style="background:#5ad0ff"></i>Couloirs de l\'axe conseillé</div>' : '')

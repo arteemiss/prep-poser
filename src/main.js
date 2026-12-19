@@ -144,7 +144,7 @@ async function runAnalysis(lat, lon) {
     let grid, linesInfo, wind;
     if (DEMO) {
       const demo = await import('./demo.js');
-      ({ grid, linesInfo, wind } = demo.demoData(half, gridRes));
+      ({ grid, linesInfo, wind } = demo.demoData(half, gridRes, /demo=toit/.test(location.search)));
     } else {
       const pWind = loadWind(lat, lon).catch(() => null);
       const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 3, total: 3 }));
@@ -158,6 +158,7 @@ async function runAnalysis(lat, lon) {
     busy(false);
     if (!result.ok) { toast(result.error); return; }
     draw(last); showSheet(last); updateCoordBar();
+    if (wantsAutoRoof(last)) { const d = last; await attachRoofInfo(d, true); if (d === last && id === runId) { draw(last); showSheet(last); } }
     // précharge discrètement le module 3D pour qu'il s'ouvre vite
     (window.requestIdleCallback || setTimeout)(() => import('./view3d.js').catch(() => {}));
   } catch (e) {
@@ -244,9 +245,10 @@ function showSheet(d) {
   rows.push(['Dévers', `<span class="${cls(r.slope <= s.maxSlope)}">${r.slope.toFixed(1)}° / ${s.maxSlope}°</span>` + (r.slope > 1 ? ` <span class="small">pente vers ${azName(r.plane.downAz)}</span>` : '')]);
   rows.push(['Obstacles dans la zone', r.obstacleInZone ? `<span class="bad">${Math.round(r.obstacleArea)} m², max ${r.obstacleMax.toFixed(1)} m</span>` : '<span class="ok">aucun</span>']);
   rows.push(['Ligne électrique la plus proche', Number.isFinite(r.nearestLine) ? `<span class="${r.lineInZone ? 'bad' : r.lineNear.length ? 'warn' : 'ok'}">${Math.round(r.nearestLine)} m</span>` : '<span class="ok">aucune connue</span>']);
-  if (r.roof && r.roofInfo) {
+  if (r.roofInfo && (r.roof || r.roofInfo.building)) {
     const ri = r.roofInfo;
-    rows.push(['Toit', `pente ${r.slope.toFixed(1)}° (${r.slope < 5 ? 'toit-terrasse' : 'toit en pente'})`]);
+    if (!r.roof) rows.push(['<b>Toit sous le point</b>', '<span class="small">pour la corde lisse</span>']);
+    rows.push(['Toit', `pente ${ri.slope.toFixed(1)}° (${ri.slope < 5 ? 'toit-terrasse' : 'toit en pente'})`]);
     rows.push(['Matériau (cadastre, IGN)', ri.material ? esc(ri.material) : '<span class="small">non renseigné</span>']);
     if (ri.height || ri.floors) rows.push(['Bâtiment', [ri.height ? `${Math.round(ri.height)} m` : '', ri.floors ? `${ri.floors} étages` : '', ri.usage ? esc(ri.usage) : ''].filter(Boolean).join(' · ')]);
     rows.push(['Accès probable (édicules)', ri.edicules.length
@@ -278,25 +280,32 @@ function showSheet(d) {
     bk.onclick = showSearchList; $('details').prepend(bk);
   }
 }
+/** Infos toit (matériau IGN, pente LiDAR, édicules) : bouton toit, ou automatique en corde lisse si le point est sur un bâtiment. */
+async function attachRoofInfo(d, quiet) {
+  const r = d.result;
+  const rr = r.roof ? r : analyse(d.grid, { ...d.settings, roof: true }, d.lines, d.wind); // calcul local, sans réseau
+  if (!rr.ok) return;
+  let bld = d.building;
+  if (bld === undefined && !DEMO) { if (!quiet) busy('Infos du toit…'); try { bld = await loadBuildingAt(d.lat, d.lon); } catch { bld = null; } if (!quiet) busy(false); }
+  d.building = bld ?? null;
+  r.roofInfo = {
+    slope: rr.slope,
+    material: bld ? decodeRoof(bld.props.materiaux_de_la_toiture) : null,
+    floors: bld ? bld.props.nombre_d_etages : null,
+    height: bld ? bld.props.hauteur : null,
+    usage: bld ? bld.props.usage_1 : null,
+    building: !!bld || DEMO,
+    edicules: findEdicules(d.grid, rr.plane, bld ? bld.ring : null),
+  };
+}
+const wantsAutoRoof = (d) => d.result.ok && !d.result.roof && d.settings.rope && d.settings.rope.enabled && d.result.onBuilding > 3;
 async function toggleRoof(on) {
   if (!last) return;
   const s = { ...last.settings, roof: on };
   const result = analyse(last.grid, s, last.lines, last.wind);
   if (!result.ok) return toast(result.error);
   last = { ...last, settings: s, result };
-  if (on) {
-    // infos toit : bâtiment IGN (léger, une seule entité) + édicules repérés au LiDAR
-    let bld = last.building;
-    if (bld === undefined && !DEMO) { busy('Infos du toit…'); try { bld = await loadBuildingAt(last.lat, last.lon); } catch { bld = null; } busy(false); }
-    last.building = bld ?? null;
-    result.roofInfo = {
-      material: bld ? decodeRoof(bld.props.materiaux_de_la_toiture) : null,
-      floors: bld ? bld.props.nombre_d_etages : null,
-      height: bld ? bld.props.hauteur : null,
-      usage: bld ? bld.props.usage_1 : null,
-      edicules: findEdicules(last.grid, result.plane, bld ? bld.ring : null),
-    };
-  }
+  if (on) await attachRoofInfo(last);
   draw(last); showSheet(last);
 }
 /* ---------------- DZ enregistrées ---------------- */
