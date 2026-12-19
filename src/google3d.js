@@ -7,11 +7,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { TilesRenderer } from '3d-tiles-renderer';
+import { addLines, attachMeasure, label } from './tools3d.js';
 import { CesiumIonAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
 
 const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 
-export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
+export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'], testURL) {
   const { result: r, settings: s, grid: g } = d;
   const W = el.clientWidth, H = el.clientHeight;
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -37,7 +38,8 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
   tiles.registerPlugin(new ReorientationPlugin({ lat: d.lat * Math.PI / 180, lon: d.lon * Math.PI / 180, height: alt }));
   tiles.errorTarget = 6; // détail un peu supérieur au réglage par défaut, autour du point regardé
   tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer);
-  scene.add(tiles.group);
+  // ReorientationPlugin : Z vers le nord, X vers l'ouest. Nos vues : X vers l'est, -Z vers le nord -> demi-tour autour de la verticale.
+  const geoFrame = new THREE.Group(); geoFrame.rotation.y = Math.PI; geoFrame.add(tiles.group); scene.add(geoFrame);
   let failed = false, lastErr = '';
   tiles.addEventListener('load-error', (e) => {
     const msg = String(e?.error?.message || e?.error || '');
@@ -51,15 +53,30 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
     new THREE.MeshBasicMaterial({ color: VCOL[r.verdict], transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }));
   const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.CylinderGeometry(r.R, r.R, s.gabaritHeight, 32)), new THREE.LineBasicMaterial({ color: VCOL[r.verdict] }));
   const gab = new THREE.Group(); gab.add(cyl, edges); gab.visible = false; scene.add(gab);
+  gab.add(label('N', new THREE.Vector3(0, 15, -Math.max(60, r.R * 2.5)), 0xffffff));
   if (d.wind) {
     const to = (d.wind.fromDeg + 180) * Math.PI / 180, dir = new THREE.Vector3(Math.sin(to), 0, -Math.cos(to)), len = Math.max(30, r.R * 1.2);
-    gab.add(new THREE.ArrowHelper(dir, dir.clone().multiplyScalar(-len / 2).add(new THREE.Vector3(0, s.gabaritHeight + 25, 0)), len, 0x1d6fe0, len * 0.3, len * 0.18));
+    const start = dir.clone().multiplyScalar(-len / 2).add(new THREE.Vector3(0, s.gabaritHeight + 25, 0));
+    gab.add(new THREE.ArrowHelper(dir, start, len, 0x1d6fe0, len * 0.3, len * 0.18));
+    gab.add(label(`Vent ${String(Math.round(d.wind.fromDeg)).padStart(3, '0')}° ${Math.round(d.wind.speedKt)} kt`, start.clone().add(new THREE.Vector3(0, 8, 0)), 0x1d6fe0));
   }
   // Les tuiles grossières arrivent d'abord (surface approximative), puis les fines : on recale le gabarit
   // et la caméra (même décalage) pendant la première minute.
   const y0 = r.roof && Number.isFinite(g.mnh?.[k * g.n + k]) ? g.mnh[k * g.n + k] : 0; // sol, ou toit en mode toit (LiDAR)
   gab.position.y = y0 + s.gabaritHeight / 2 + 0.2; gab.visible = true;
   controls.target.y = y0; camera.position.y += y0;
+  // lignes électriques et mesure : sol = relief IGN, recalé sur la surface Google (décalage « off »)
+  let off = 0;
+  const zc = g.mnt[k * g.n + k] || 0;
+  const ground = (x, y) => {
+    const j = Math.min(g.n - 1, Math.max(0, Math.floor((x + g.half) / g.res))), i = Math.min(g.n - 1, Math.max(0, Math.floor((g.half - y) / g.res)));
+    const v = g.mnt[i * g.n + j]; return (Number.isFinite(v) ? v - zc : 0) + off;
+  };
+  const linesGroup = new THREE.Group(); scene.add(linesGroup);
+  const linePicks = [];
+  if (g.half && d.lines) { const o = off; off = 0; addLines(linesGroup, d, g.half, ground, linePicks); off = o; }
+  attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, formats, showDz: false, stackTop: 'calc(110px + env(safe-area-inset-top))',
+    pick: (rc) => rc.intersectObjects([tiles.group, linesGroup], true)[0] });
   const ray = new THREE.Raycaster(); let placed = false, lastTry = 0, t0 = -1;
   const place = (t) => {
     if (t0 < 0) t0 = t;
@@ -74,6 +91,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
     if (placed && Math.abs(dy) < 0.3) return;
     gab.position.y = y + s.gabaritHeight / 2 + 0.2;
     controls.target.y += dy; camera.position.y += dy;
+    off = y - y0; linesGroup.position.y = off;
     gab.visible = true; placed = true;
   };
 
@@ -87,6 +105,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
     renderer.render(scene, camera);
     if (attrEl) { const a = tiles.getAttributions().map((x) => x.value).filter((v) => typeof v === 'string'); attrEl.textContent = 'Google' + (a.length ? ' · ' + [...new Set(a)].join(' · ') : '') + ` · tuiles ${tiles.visibleTiles.size}`;
       const st = tiles.stats, root = String(tiles.rootURL || '').replace(/^https?:\/\//, '').replace(/[?#].*/, '').slice(0, 40);
+      diag.hidden = tiles.visibleTiles.size > 0 && !lastErr;
       if (diag) diag.textContent = `Diagnostic : source ${root || '?'} · chargées ${st.loaded} · en cours ${st.queued + st.downloading + st.parsing} · échecs ${st.failed} · champ ${st.inFrustum}/${st.used} · sol ${placed ? Math.round(controls.target.y) + ' m' : '?'} · cam ${Math.round(camera.position.y)} m` + (lastErr ? ` · erreur : ${lastErr}` : ''); }
     raf = requestAnimationFrame(loop);
   };

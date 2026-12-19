@@ -380,7 +380,7 @@ $('google3d').onclick = async () => {
     $('g3d').hidden = false;
     $('g3dInfo').innerHTML = `<b>DZ</b> ${coords(last.lat, last.lon).join(' · ')} · Google 3D ${used + 1}/${G3D_CAP} aujourd'hui`;
     try { g3d?.dispose(); } catch { /* rien */ }
-    g3d = mod.createGoogleView($('g3dCanvas'), $('g3dAttr'), last, state.googleKey, (msg) => toast(msg));
+    g3d = mod.createGoogleView($('g3dCanvas'), $('g3dAttr'), last, state.googleKey, (msg) => toast(msg), state.coordFormats);
   } catch (e) { toast('Google 3D impossible : ' + e.message); $('g3d').hidden = true; }
   busy(false);
 };
