@@ -219,3 +219,15 @@ export async function loadBuildings(lat, lon, half) {
   }
   return out;
 }
+
+/** Bâtiment IGN sous le point (emprise locale + attributs). null si aucun. */
+export async function loadBuildingAt(lat, lon) {
+  const [x0, y0] = toL93(lat, lon);
+  const bb = [x0 - 1, y0 - 1, x0 + 1, y0 + 1].map((v) => v.toFixed(1)).join(',');
+  const url = `${GPF}/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment`
+    + `&SRSNAME=EPSG:2154&BBOX=${bb},urn:ogc:def:crs:EPSG::2154&OUTPUTFORMAT=application/json&COUNT=5`;
+  const j = await (await fetchT(url, 10000)).json();
+  const f = (j.features || [])[0]; if (!f) return null;
+  const gm = f.geometry, poly = gm.type === 'Polygon' ? gm.coordinates : gm.coordinates[0];
+  return { ring: poly[0].map(([x, y]) => [x - x0, y - y0]), props: f.properties || {} };
+}

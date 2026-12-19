@@ -1,5 +1,6 @@
 import { analyse, fitPlane } from '../src/analysis.js';
 import assert from 'node:assert';
+import { findEdicules, decodeRoof } from '../src/roof.js';
 const S = { diameter: 50, maxSlope: 10, groundTol: 0.5, gabaritHeight: 10, approachAngle: 8, approachLength: 100, lineBuffer: 30, rope: { enabled: true, maxHover: 15, margin: 3 } };
 function grid(f, fh = () => 0, half = 150, res = 1) {
   const n = Math.round(2 * half / res), mnt = new Float32Array(n * n), mnh = new Float32Array(n * n);
@@ -42,4 +43,10 @@ r = analyse(grid(() => 100, bowl), { ...S, rope: { enabled: false } });
 assert.equal(r.anyClearSector, false); assert.equal(r.verdict, 'favorable');
 r = analyse(grid(() => 100, bowl), { ...S, requireCorridor: true, rope: { enabled: false } });
 assert.equal(r.verdict, 'defavorable');
+// 9. édicule 3 x 4 m, +3 m sur le toit -> repéré ; matériaux
+const bld2 = (x, y) => (Math.abs(x - 6) < 1.5 && Math.abs(y - 10) < 2 ? 15 : bld(x, y));
+r = analyse(grid(() => 100, bld2), { ...S, diameter: 20, roof: true, rope: { enabled: false } });
+const ed = findEdicules(grid(() => 100, bld2), r.plane, [[-15, -40], [15, -40], [15, 40], [-15, 40]]);
+assert.equal(ed.length, 1); assert.ok(Math.abs(ed[0].x - 6) < 1 && Math.abs(ed[0].y - 10) < 1);
+assert.equal(decodeRoof('10'), 'tuiles'); assert.equal(decodeRoof('24'), 'ardoises + béton'); assert.equal(decodeRoof('00'), null);
 console.log('analysis OK', r.bestAxis, r.freeDiameter);
