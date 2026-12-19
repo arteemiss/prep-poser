@@ -53,7 +53,7 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 #view3d { position: absolute; inset: 0; z-index: 2000; background: #9cc3e6; }
 #v3dCanvas { position: absolute; inset: 0; }
 #close3d { top: calc(10px + env(safe-area-inset-top)); left: 10px; }
-#v3dLegend { position: absolute; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); background: rgba(17,22,28,.85); padding: 6px 9px; border-radius: 10px; font-size: 12px; max-width: 70%; }
+#v3dLegend { position: absolute; right: 10px; bottom: calc(66px + env(safe-area-inset-bottom)); background: rgba(17,22,28,.85); padding: 6px 9px; border-radius: 10px; font-size: 12px; max-width: 70%; }
 #v3dLegend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .wind-icon { pointer-events: none; }
 .leaflet-control-attribution { font-size: 10px; }
