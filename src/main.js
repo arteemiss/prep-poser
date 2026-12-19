@@ -2,7 +2,7 @@ import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
 import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName, COORD_FORMATS, fmtCoords } from './geo.js';
-import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt } from './data.js';
+import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater } from './data.js';
 import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
 import { decodeRoof, findEdicules } from './roof.js';
@@ -272,6 +272,11 @@ function showSheet(d) {
   tg.textContent = r.roof ? '⛰ Étudier au sol' : '🏢 Étudier sur le toit';
   tg.onclick = () => toggleRoof(!r.roof);
   $('details').prepend(tg);
+  $('sheetBtns').hidden = false;
+  if (search && search.results.length) {
+    const bk = document.createElement('button'); bk.id = 'backToList'; bk.textContent = `☰ Retour aux ${search.results.length} propositions`;
+    bk.onclick = showSearchList; $('details').prepend(bk);
+  }
 }
 async function toggleRoof(on) {
   if (!last) return;
@@ -488,3 +493,142 @@ $('shareDz').onclick = async () => {
 })();
 
 if (DEMO) { toast('Mode démo : données fictives'); setTimeout(() => goTo(45.9, 6.1), 300); }
+
+/* ---------------- Mode 2 : proposer des DZ dans un rayon ---------------- */
+const searchLayer = L.layerGroup().addTo(map);
+let search = null, searchId = 0;
+$('searchBtn').onclick = () => {
+  const s = currentSettings(state), sel = $('searchCenter'); sel.innerHTML = '';
+  if (last) sel.add(new Option('Ma DZ' + (lastLabel ? ` (${lastLabel.slice(0, 36)})` : ' (point analysé)'), 'last'));
+  sel.add(new Option('Centre de la carte (croix)', 'map'));
+  $('searchRadius').value = String(state.searchRadius || 500);
+  $('searchCount').value = String(state.searchCount || 5);
+  $('searchProfile').textContent = `Profil ${state.current} : Ø ${s.diameter} m, dévers ≤ ${s.maxSlope}°` + (s.rope.enabled ? `, corde lisse ≤ ${s.rope.maxHover} m` : ', poser au sol uniquement') + (s.requireCorridor ? ', couloir d\'approche exigé' : '');
+  $('searchDlg').showModal();
+};
+$('searchDlg').addEventListener('close', () => {
+  if ($('searchDlg').returnValue !== 'ok') return;
+  state.searchRadius = Math.min(3000, Math.max(100, Math.round(+$('searchRadius').value || 500))); state.searchCount = +$('searchCount').value; saveState(state);
+  let lat, lon;
+  if ($('searchCenter').value === 'last' && last) ({ lat, lon } = last);
+  else { const c = map.getCenter(); lat = c.lat; lon = c.lng; }
+  runSearch(lat, lon, state.searchRadius, state.searchCount);
+});
+
+/** Extrait d'une grille autour de (cx, cy), repère local recentré (démo, ou secours si le relief fin ne charge pas). */
+function subGrid(g, cx, cy, half) {
+  const n = Math.round(2 * half / g.res), mnt = new Float32Array(n * n), mnh = g.mnh ? new Float32Array(n * n) : null;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = cx - half + (j + 0.5) * g.res, y = cy + half - (i + 0.5) * g.res;
+    const jj = Math.floor((x + g.half) / g.res), ii = Math.floor((g.half - y) / g.res), ok = ii >= 0 && jj >= 0 && ii < g.n && jj < g.n;
+    mnt[i * n + j] = ok ? g.mnt[ii * g.n + jj] : NaN; if (mnh) mnh[i * n + j] = ok ? g.mnh[ii * g.n + jj] : 0;
+  }
+  return { n, res: g.res, half, mnt, mnh, source: g.source };
+}
+
+async function runSearch(lat, lon, radius, count) {
+  const id = ++searchId; ++runId;
+  if (!DEMO && !inMetropole(lat, lon)) return toast('Seule la France métropolitaine est couverte (données IGN).');
+  const s = currentSettings(state), R = s.diameter / 2;
+  const half = radius + R + 10, res = Math.max(2, Math.ceil(2 * half / 1000 * 2) / 2);
+  $('hint').hidden = true; overlay.clearLayers(); searchLayer.clearLayers(); last = null; updateCoordBar();
+  L.circle([lat, lon], { radius, color: '#3b8eea', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
+  L.circleMarker([lat, lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#3b8eea', fillOpacity: 1, interactive: false }).addTo(searchLayer);
+  map.fitBounds(L.latLng(lat, lon).toBounds(radius * 2.2), { animate: false });
+  const t0 = performance.now();
+  try {
+    let grid, lines = [], water = [], linesInfo = null, waterOk = true;
+    busy(`Relief sur ${fmtDist(2 * radius)} (maille ${res} m)…`);
+    if (DEMO) {
+      const demo = await import('./demo.js'); const d = demo.demoData(half, res); grid = d.grid; lines = d.linesInfo.lines;
+    } else {
+      const pLines = loadLines(lat, lon, half).catch(() => ({ lines: [], failed: 3, total: 3 }));
+      const pWater = loadWater(lat, lon, half).catch(() => { waterOk = false; return []; });
+      grid = await loadGrid(lat, lon, half, res);
+      busy('Lignes électriques et plans d\'eau…');
+      [linesInfo, water] = await Promise.all([pLines, pWater]); lines = linesInfo.lines;
+    }
+    if (id !== searchId) return;
+    busy('Recherche des zones dégagées…');
+    await new Promise((r) => setTimeout(r, 30)); // laisse l'écran se mettre à jour
+    const { findCandidates, VERDICT_RANK } = await import('./search.js');
+    const { candidates, stats } = findCandidates(grid, s, lines, water, radius, count * 2 + 2);
+    if (id !== searchId) return;
+    // vérification fine (relief à la qualité choisie, petite fenêtre) des meilleures candidates, 3 à la fois
+    const vHalf = Math.ceil(R + (s.requireCorridor ? s.approachLength : 15));
+    const results = []; let done = 0;
+    const verify = async (c) => {
+      const loc = localToLL(lat, lon), [cla, clo] = loc(c.x, c.y);
+      let g;
+      if (DEMO) g = subGrid(grid, c.x, c.y, vHalf);
+      else { try { g = await loadGrid(cla, clo, vHalf, s.quality.res); } catch { g = subGrid(grid, c.x, c.y, vHalf); g.source += ' (maille grossière)'; } }
+      const ls = lines.map((l) => ({ ...l, pts: l.pts.map(([x, y]) => [x - c.x, y - c.y]) }));
+      const r = analyse(g, s, ls, null);
+      busy(`Vérification fine ${++done}/${candidates.length}…`);
+      if (r.ok && r.verdict !== 'defavorable') results.push({ lat: cla, lon: clo, c, r });
+    };
+    for (let k = 0; k < candidates.length && results.length < count; k += 3) {
+      await Promise.all(candidates.slice(k, k + 3).map(verify));
+      if (id !== searchId) return;
+    }
+    results.sort((a, b) => VERDICT_RANK[a.r.verdict] - VERDICT_RANK[b.r.verdict] || b.c.score - a.c.score);
+    results.splice(count);
+    results.forEach((x, k) => { x.num = k + 1; });
+    search = { lat, lon, radius, results, stats, grid, waterOk, linesInfo, secs: (performance.now() - t0) / 1000, settings: s };
+    busy(false);
+    drawSearch(); showSearchList();
+  } catch (e) {
+    if (id !== searchId) return;
+    busy(false); toast('Recherche impossible : ' + (e.message || e));
+  }
+}
+
+function drawSearch() {
+  searchLayer.clearLayers(); if (!search) return;
+  const { lat, lon, radius, results, settings: s } = search;
+  L.circle([lat, lon], { radius, color: '#3b8eea', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
+  L.circleMarker([lat, lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#3b8eea', fillOpacity: 1, interactive: false }).addTo(searchLayer);
+  for (const x of results) {
+    const col = COLORS[x.r.verdict];
+    L.circle([x.lat, x.lon], { radius: s.diameter / 2, color: col, weight: 2, fillColor: col, fillOpacity: 0.15, interactive: false }).addTo(searchLayer);
+    L.marker([x.lat, x.lon], { icon: L.divIcon({ className: '', html: `<div class="dz-num" style="background:${col}">${x.num}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) })
+      .on('click', () => openResult(x)).addTo(searchLayer);
+  }
+}
+function openResult(x) { lastLabel = `Proposition ${x.num}`; map.setView([x.lat, x.lon], 18); runAnalysis(x.lat, x.lon); }
+
+function showSearchList() {
+  if (!search) return;
+  ++runId; overlay.clearLayers(); last = null; updateCoordBar(); drawSearch();
+  const { results, radius, stats, settings: s } = search;
+  $('sheet').hidden = false; $('sheet').classList.remove('collapsed'); document.body.classList.add('sheet-open');
+  $('verdict').className = results.length ? 'favorable' : 'defavorable';
+  $('verdict').textContent = results.length ? `${results.length} DZ PROPOSÉE${results.length > 1 ? 'S' : ''}` : 'AUCUNE DZ';
+  $('coordTxt').textContent = `dans ${fmtDist(radius)} · ${state.current}`;
+  $('sheetBtns').hidden = true;
+  let html = '';
+  if (results.length) {
+    html += '<ul id="searchList">' + results.map((x) => {
+      const r = x.r, az = String(Math.round(x.c.az)).padStart(3, '0');
+      const bits = [`${fmtDist(x.c.dist)} au ${az}° (${azName(x.c.az)})`, `dévers ${r.slope.toFixed(1)}°`, `Ø dégagé ≈ ${Math.round(2 * x.c.freeR)} m`];
+      if (Number.isFinite(r.nearestLine)) bits.push(`ligne à ${Math.round(r.nearestLine)} m`);
+      if (r.verdict === 'corde') bits.push(`stationnaire ≈ ${r.rope.hover} m`);
+      return `<li data-k="${x.num - 1}"><span class="num" style="background:${COLORS[r.verdict]}">${x.num}</span><span class="nm"><b>${LABELS[r.verdict]}</b> · ${bits.join(' · ')}</span><span>›</span></li>`;
+    }).join('') + '</ul>';
+  } else {
+    html += `<p>Aucune zone de Ø ${s.diameter} m dégagée avec un dévers ≤ ${s.maxSlope}° dans ce rayon.</p><p class="small">Essayez un rayon plus grand${s.rope.enabled ? '' : ', l\'option corde lisse'} ou un profil avec une zone plus petite.</p>`;
+  }
+  const notes = [`Recherche en ${search.secs.toFixed(0)} s, relief maille ${stats.res} m (${esc(search.grid.source)}), vérification fine de chaque proposition.`];
+  if (!search.waterOk) notes.push('Plans d\'eau IGN non chargés : vérifier qu\'aucune proposition n\'est sur l\'eau.');
+  if (search.linesInfo && search.linesInfo.status) notes.push('Lignes : ' + search.linesInfo.status.map((x) => `${x.name} ${x.ok ? '✓ ' + x.n : '✗'}`).join(', ') + '.');
+  if (!s.rope.enabled) notes.push('Poser au sol uniquement (corde lisse désactivée dans les réglages).');
+  html += `<p class="small">${notes.join(' ')} Touchez une proposition pour l'analyse complète et la 3D. Reconnaissance visuelle obligatoire.</p>`;
+  $('details').innerHTML = html;
+  const clr = document.createElement('button'); clr.id = 'backToList'; clr.textContent = '✕ Effacer la recherche';
+  clr.onclick = () => { search = null; searchLayer.clearLayers(); $('sheet').hidden = true; $('sheetBtns').hidden = false; document.body.classList.remove('sheet-open'); };
+  $('details').append(clr);
+  for (const li of $('details').querySelectorAll('#searchList li')) li.onclick = () => openResult(results[+li.dataset.k]);
+  // cadrage : tout le rayon visible au-dessus du panneau (téléphone) ou à gauche (tablette)
+  const wide = window.innerWidth >= 900, sh = $('sheet');
+  map.fitBounds(L.latLng(search.lat, search.lon).toBounds(radius * 2.1), { paddingTopLeft: [0, 110], paddingBottomRight: wide ? [sh.offsetWidth + 20, 0] : [0, sh.offsetHeight], animate: false });
+}

@@ -25,6 +25,7 @@
 
   <button id="baseToggle" class="fab">Satellite</button>
   <button id="measureBtn" class="fab">📏 Mesurer</button>
+  <button id="searchBtn" class="fab">🔎 DZ autour</button>
   <div id="crosshair"></div>
   <div id="hint">Touchez la carte ou cherchez une adresse pour analyser une zone.</div>
 
@@ -81,6 +82,27 @@
       <p class="small">Gardées sur cet appareil, consultables même sans réseau.</p>
       <ul id="savedList"></ul>
       <div class="btns"><button value="close" class="primary">Fermer</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="searchDlg">
+    <form method="dialog" id="searchForm">
+      <h2>Proposer des DZ autour</h2>
+      <p class="small" id="searchProfile"></p>
+      <label class="row">Autour de
+        <select id="searchCenter"></select>
+      </label>
+      <label class="row">Rayon depuis ce point (max 3 km)
+        <span><input type="number" id="searchRadius" min="100" max="3000" step="50" inputmode="numeric" /> m</span>
+      </label>
+      <label class="row">Nombre de propositions
+        <select id="searchCount"><option>3</option><option selected>5</option><option>8</option></select>
+      </label>
+      <p class="small">Au-delà de 1 km la recherche est plus longue (maille plus grosse). Cherche les zones dégagées de tout obstacle (bâti, arbres, eau, lignes) avec un dévers acceptable, puis vérifie chacune finement comme en mode 1. Corde lisse proposée seulement si l'option est cochée dans les réglages.</p>
+      <div class="btns">
+        <button value="cancel">Annuler</button>
+        <button value="ok" class="primary">Chercher</button>
+      </div>
     </form>
   </dialog>
 
