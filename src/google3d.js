@@ -11,7 +11,7 @@ import { CesiumIonAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, Reori
 
 const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 
-export function createGoogleView(el, attrEl, d, apiKey, onError) {
+export function createGoogleView(el, attrEl, d, apiKey, onError, testURL) {
   const { result: r, settings: s, grid: g } = d;
   const W = el.clientWidth, H = el.clientHeight;
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -29,8 +29,8 @@ export function createGoogleView(el, attrEl, d, apiKey, onError) {
   // hauteur du sol au-dessus de l'ellipsoïde ≈ altitude IGN + ondulation du géoïde (~45-50 m en France)
   const k = Math.floor(g.n / 2), alt = (g.mnt[k * g.n + k] || 0) + 47;
   const draco = new DRACOLoader().setDecoderPath('./draco/');
-  const tiles = new TilesRenderer();
-  tiles.registerPlugin(new CesiumIonAuthPlugin({ apiToken: apiKey, assetId: '2275207', autoRefreshToken: true })); // 2275207 = Google Photorealistic 3D Tiles dans ion
+  const tiles = new TilesRenderer(testURL);
+  if (!testURL) tiles.registerPlugin(new CesiumIonAuthPlugin({ apiToken: apiKey, assetId: '2275207', autoRefreshToken: true })); // 2275207 = Google Photorealistic 3D Tiles dans ion
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
   tiles.registerPlugin(new TileCompressionPlugin());
   tiles.registerPlugin(new TilesFadePlugin());
@@ -54,12 +54,20 @@ export function createGoogleView(el, attrEl, d, apiKey, onError) {
     const to = (d.wind.fromDeg + 180) * Math.PI / 180, dir = new THREE.Vector3(Math.sin(to), 0, -Math.cos(to)), len = Math.max(30, r.R * 1.2);
     gab.add(new THREE.ArrowHelper(dir, dir.clone().multiplyScalar(-len / 2).add(new THREE.Vector3(0, s.gabaritHeight + 25, 0)), len, 0x1d6fe0, len * 0.3, len * 0.18));
   }
-  const ray = new THREE.Raycaster(); let placed = false, lastTry = 0;
+  // Les tuiles grossières arrivent d'abord (surface approximative), puis les fines : on recale le gabarit
+  // et la caméra (même décalage, pour ne pas se retrouver à regarder le ciel) pendant les 40 premières secondes.
+  const ray = new THREE.Raycaster(); let placed = false, lastTry = 0, t0 = -1;
   const place = (t) => {
-    if (placed || t - lastTry < 800) return; lastTry = t;
-    ray.set(new THREE.Vector3(0, 2000, 0), new THREE.Vector3(0, -1, 0));
+    if (t0 < 0) t0 = t;
+    if (t - lastTry < 700 || (placed && t - t0 > 40000)) return; lastTry = t;
+    ray.set(new THREE.Vector3(0, 6000, 0), new THREE.Vector3(0, -1, 0));
     const hit = ray.intersectObject(tiles.group, true)[0];
-    if (hit) { gab.position.y = hit.point.y + s.gabaritHeight / 2 + 0.2; controls.target.set(0, hit.point.y, 0); gab.visible = true; placed = true; }
+    if (!hit) return;
+    const y = hit.point.y, dy = y - controls.target.y;
+    if (placed && Math.abs(dy) < 0.3) return;
+    gab.position.y = y + s.gabaritHeight / 2 + 0.2;
+    controls.target.y += dy; camera.position.y += dy;
+    gab.visible = true; placed = true;
   };
 
   let raf = 0, alive = true;
@@ -67,13 +75,14 @@ export function createGoogleView(el, attrEl, d, apiKey, onError) {
     if (!alive) return;
     controls.update(); camera.updateMatrixWorld(); tiles.update(); place(t || 0);
     renderer.render(scene, camera);
-    if (attrEl) { const a = tiles.getAttributions().map((x) => x.value).filter((v) => typeof v === 'string'); attrEl.textContent = 'Google' + (a.length ? ' · ' + [...new Set(a)].join(' · ') : ''); }
+    if (attrEl) { const a = tiles.getAttributions().map((x) => x.value).filter((v) => typeof v === 'string'); attrEl.textContent = 'Google' + (a.length ? ' · ' + [...new Set(a)].join(' · ') : '') + ` · tuiles ${tiles.visibleTiles.size}`; }
     raf = requestAnimationFrame(loop);
   };
   loop();
   const onResize = () => { const w = el.clientWidth, h = el.clientHeight; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); tiles.setResolutionFromRenderer(camera, renderer); };
   window.addEventListener('resize', onResize);
   return {
+    _debug: () => ({ visible: tiles.visibleTiles.size, active: tiles.activeTiles.size, placed, gabY: gab.position.y, stats: tiles.stats, group: tiles.group.children.length }),
     dispose() {
       alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', onResize);
       controls.dispose(); tiles.dispose(); draco.dispose(); renderer.dispose(); el.innerHTML = '';

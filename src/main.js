@@ -478,7 +478,7 @@ $('earth3d').onclick = () => $('googleEarth').onclick();
 $('googleEarth').onclick = () => {
   if (!last) return;
   // vue 3D Google Earth centrée sur le point : ~400 m de distance, inclinée à 45°
-  window.open(`https://earth.google.com/web/@${last.lat.toFixed(6)},${last.lon.toFixed(6)},0a,400d,35y,0h,45t,0r`, '_blank', 'noopener');
+  window.open(`https://earth.google.com/web/search/${last.lat.toFixed(6)},${last.lon.toFixed(6)}/@${last.lat.toFixed(6)},${last.lon.toFixed(6)},0a,400d,35y,0h,45t,0r`, '_blank', 'noopener');
 };
 
 /* ---------------- Partage d'une DZ (lien + résumé texte) ---------------- */
