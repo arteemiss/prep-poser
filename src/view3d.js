@@ -1,7 +1,7 @@
 /** Vue 3D : relief + sursol (MNS), gabarit machine, couloirs, lignes, vent. Repère three : X est, Y haut, -Z nord. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { orthoUrl } from './data.js';
+import { orthoUrl, loadBuildings } from './data.js';
 import { cellXY } from './analysis.js';
 import { toL93, fromL93, fmtCoords } from './geo.js';
 
@@ -9,7 +9,7 @@ const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 const LINE_H = { BT: 8, HTA: 12, HTB: 30, '?': 10 };
 const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 
-export function createView(el, legend, d, demo, formats = ['dm']) {
+export function createView(el, legend, d, demo, formats = ['dm'], detailed = false) {
   const nappe = true;
   const { grid: g, result: r, settings: s } = d;
   const zc = r.plane.z(0, 0);
@@ -64,13 +64,58 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     geo.attributes.color.needsUpdate = true;
   };
   const terrain = new THREE.Mesh(geo, mat); scene.add(terrain);
+  let photoTex = null, roofMat = null;
   const pickables = [terrain];
 
   // photo aérienne IGN drapée sur la surface
   if (!demo || d.photoUrl) {
     new THREE.TextureLoader().setCrossOrigin('anonymous').load(d.photoUrl || orthoUrl(d.lat, d.lon, g.half, Math.min(2048, Math.max(s.quality.photo, Math.round(2 * g.half)))), (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; tintForPhoto(); mat.needsUpdate = true;
+      photoTex = tex; if (roofMat) { roofMat.map = tex; roofMat.color.set(0xffffff); roofMat.needsUpdate = true; }
     });
+  }
+
+  // --- option « 3D détaillée » : bâtiments IGN (BD TOPO) en volumes nets, toits texturés par la photo ---
+  // Chargée seulement si l'option est cochée (téléchargement en plus).
+  if (detailed && !demo) {
+    loadBuildings(d.lat, d.lon, g.half).then((blds) => {
+      if (!blds.length || !alive) return;
+      roofMat = new THREE.MeshLambertMaterial({ color: photoTex ? 0xffffff : 0x9a8f86, map: photoTex });
+      const wallMat = new THREE.MeshLambertMaterial({ color: 0xd9d4cc });
+      const inPoly = (x, y, ring) => { let ins = false; for (let a = 0, b = ring.length - 1; a < ring.length; b = a++) { const [xa, ya] = ring[a], [xb, yb] = ring[b]; if ((ya > y) !== (yb > y) && x < (xb - xa) * (y - ya) / (yb - ya) + xa) ins = !ins; } return ins; };
+      // 1) on « rase » la surface sous les bâtiments pour qu'elle ne traverse pas les volumes
+      for (const bd of blds) {
+        const [x0, y0, x1, y1] = bd.bbox;
+        for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) {
+          const k = a * m + b, x = pos.getX(k), y = -pos.getZ(k);
+          if (x < x0 || x > x1 || y < y0 || y > y1 || !inPoly(x, y, bd.ring)) continue;
+          pos.setY(k, ground(x, y) - 0.3);
+        }
+      }
+      pos.needsUpdate = true; geo.computeVertexNormals();
+      // 2) volumes extrudés, posés sur le point de sol le plus bas de l'emprise
+      for (const bd of blds) {
+        let base = Infinity; for (const [x, y] of bd.ring) base = Math.min(base, ground(x, y));
+        if (!Number.isFinite(base)) continue;
+        let h = bd.h;
+        if (!(h > 1)) { h = 0; for (const [x, y] of bd.ring) h = Math.max(h, sampleMnh(x * 0.6 + bd.cx * 0.4, y * 0.6 + bd.cy * 0.4)); }
+        if (!(h > 1)) continue;
+        const shape = new THREE.Shape(bd.ring.map(([x, y]) => new THREE.Vector2(x, y)));
+        const eg = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false });
+        eg.rotateX(-Math.PI / 2); eg.translate(0, base, 0); // extrusion vers le haut ; y local -> -z
+        // UV « vue du ciel » pour que le toit prenne la photo
+        const p2 = eg.attributes.position, uv = eg.attributes.uv;
+        for (let k = 0; k < p2.count; k++) uv.setXY(k, (p2.getX(k) + g.half) / (2 * g.half), (g.half - p2.getZ(k)) / (2 * g.half));
+        eg.computeVertexNormals();
+        const mesh = new THREE.Mesh(eg, [roofMat, wallMat]);
+        scene.add(mesh); pickables.push(mesh);
+      }
+    }).catch(() => { /* option silencieuse : on garde la surface drapée */ });
+  }
+  function sampleMnh(x, y) {
+    if (!g.mnh) return 0;
+    const j = Math.floor((x + g.half) / g.res), i = Math.floor((g.half - y) / g.res);
+    return i >= 0 && j >= 0 && i < g.n && j < g.n ? g.mnh[i * g.n + j] || 0 : 0;
   }
 
   // --- gabarit machine : cylindre (au sol, ou en stationnaire si corde lisse) ---

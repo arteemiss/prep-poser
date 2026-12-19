@@ -84,3 +84,5 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 .fmtchk { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 15px; }
 .fmtchk input { width: 20px; height: 20px; }
 #roofToggle { width: 100%; margin-bottom: 6px; min-height: 40px; }
+#detail3d { left: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); }
+#detail3d.on { background: #3b8eea; border-color: #3b8eea; color: #fff; }

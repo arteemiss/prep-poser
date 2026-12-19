@@ -11,7 +11,7 @@ const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has('demo');
 let state = loadState();
 if (!Array.isArray(state.coordFormats) || !state.coordFormats.length) state.coordFormats = ['dm'];
-const coords = (la, lo) => fmtCoords(la, lo, state.coordFormats);
+const coords = (la, lo) => fmtCoords(la, lo, state.coordFormats, !!state.detailed3d);
 let last = null;
 let lastLabel = null; // libellé de l'adresse cherchée (nom proposé à l'enregistrement) // { lat, lon, grid, lines, wind, result, linesInfo }
 
@@ -330,7 +330,10 @@ $('copyCoord') && ($('copyCoord').onclick = async () => {
 
 /* ---------------- Vue 3D (chargée à la demande) ---------------- */
 let view3d = null;
+$('detail3d').onclick = () => { state.detailed3d = !state.detailed3d; saveState(state); $('open3d').onclick(); };
 $('open3d').onclick = async () => {
+  $('detail3d').classList.toggle('on', !!state.detailed3d);
+  $('detail3d').textContent = state.detailed3d ? '✨ Détaillée : oui' : '✨ Détaillée : non';
   if (!last || !last.result.ok) return;
   $('view3d').hidden = false;
   busy('Préparation 3D…');
@@ -343,7 +346,7 @@ $('open3d').onclick = async () => {
     }
     sessionStorage.removeItem('pp-reloaded');
     view3d?.dispose();
-    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats);
+    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats, !!state.detailed3d);
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
   busy(false);
 };
@@ -358,6 +361,7 @@ function fillSettings() {
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/> ${f.label}</label>`).join('');
   $('corrOn').checked = !!s.requireCorridor;
+  $('detailOn').checked = !!state.detailed3d;
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
   $('delProfile').disabled = Object.keys(state.profiles).length < 2;
 }
@@ -385,7 +389,7 @@ $('delProfile').onclick = () => {
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
-  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value;
+  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; state.detailed3d = $('detailOn').checked;
   const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];
   saveState(state); updateTag(); updateCoordBar();
   if (last) runAnalysis(last.lat, last.lon);

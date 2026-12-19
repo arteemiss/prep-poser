@@ -54,6 +54,7 @@
       </label>
       <div id="fields"></div>
       <div class="row" style="display:block">Coordonnées affichées (tous profils)<div id="fmtList"></div></div>
+      <label class="fmtchk"><input type="checkbox" id="detailOn" /> 3D détaillée : bâtiments IGN en volumes nets (plus lourd, à activer si bon réseau)</label>
       <label class="row">Qualité du relief et de la 3D (tous profils)
         <select id="qualitySel"></select>
       </label>
@@ -87,6 +88,7 @@
     <div id="v3dCanvas"></div>
     <div id="v3dLegend"></div>
     <button id="close3d" class="fab">✕ Carte</button>
+    <button id="detail3d" class="fab">✨ Détaillée</button>
   </div>
 
   <script type="module" src="./src/main.js"></script>
