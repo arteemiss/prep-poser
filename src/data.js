@@ -197,29 +197,6 @@ export async function loadWind(lat, lon) {
 
 export { fromL93 };
 
-/** Emprises des bâtiments IGN (BD TOPO) dans la fenêtre, en repère local (m). Option « 3D détaillée ». */
-export async function loadBuildings(lat, lon, half) {
-  const [x0, y0] = toL93(lat, lon);
-  const bb = [x0 - half, y0 - half, x0 + half, y0 + half].map((v) => v.toFixed(1)).join(',');
-  const url = `${GPF}/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment`
-    + `&SRSNAME=EPSG:2154&BBOX=${bb},urn:ogc:def:crs:EPSG::2154&OUTPUTFORMAT=application/json&COUNT=3000`;
-  const j = await (await fetchT(url, 20000)).json();
-  const out = [];
-  for (const f of j.features || []) {
-    const gm = f.geometry; if (!gm) continue;
-    const polys = gm.type === 'Polygon' ? [gm.coordinates] : gm.type === 'MultiPolygon' ? gm.coordinates : [];
-    for (const poly of polys) {
-      const ring = poly[0].map(([x, y]) => [x - x0, y - y0]);
-      if (ring.length < 4) continue;
-      ring.pop(); // dernier point = premier
-      let a = Infinity, b = Infinity, c = -Infinity, e = -Infinity, sx = 0, sy = 0;
-      for (const [x, y] of ring) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); e = Math.max(e, y); sx += x; sy += y; }
-      out.push({ ring, bbox: [a, b, c, e], cx: sx / ring.length, cy: sy / ring.length, h: +(f.properties && f.properties.hauteur) || 0 });
-    }
-  }
-  return out;
-}
-
 /** Bâtiment IGN sous le point (emprise locale + attributs). null si aucun. */
 export async function loadBuildingAt(lat, lon) {
   const [x0, y0] = toL93(lat, lon);

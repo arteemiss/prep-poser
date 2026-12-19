@@ -55,7 +55,10 @@
       </label>
       <div id="fields"></div>
       <div class="row" style="display:block">Coordonnées affichées (tous profils)<div id="fmtList"></div></div>
-      <label class="fmtchk"><input type="checkbox" id="detailOn" /> 3D détaillée : bâtiments IGN en volumes nets (plus lourd, à activer si bon réseau)</label>
+      <label class="row" style="display:block">Clé Google pour la « Google 3D » (facultatif)
+        <input id="googleKey" type="text" autocomplete="off" spellcheck="false" placeholder="AIza…" style="width:100%;margin-top:6px" />
+        <span class="small">Reste sur cet appareil, n'est jamais partagée. Limite : 30 ouvertures par jour (gratuité Google).</span>
+      </label>
       <label class="row">Qualité du relief et de la 3D (tous profils)
         <select id="qualitySel"></select>
       </label>
@@ -110,7 +113,8 @@
     <div id="v3dCanvas"></div>
     <div id="v3dLegend"></div>
     <button id="close3d" class="fab">✕ Carte</button>
-    <button id="detail3d" class="fab">✨ Détaillée</button>
+    <button id="google3d" class="fab">🌍 Google 3D</button>
+    <div id="g3d" hidden><div id="g3dCanvas"></div><button id="g3dClose" class="fab">← 3D IGN</button><div id="g3dInfo"></div><div id="g3dAttr"></div></div>
   </div>
 
   <script type="module" src="./src/main.js"></script>

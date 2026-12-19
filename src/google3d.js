@@ -1,0 +1,82 @@
+/**
+ * Vue « Google 3D » (option) : maillages photoréalistes Google (comme Google Earth) autour de la DZ,
+ * avec le gabarit machine posé dessus. Chargée seulement à la demande : 1 ouverture = 1 requête facturable
+ * (1000 gratuites / mois chez Google), puis les tuiles sont gratuites pendant 3 h.
+ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { TilesRenderer } from '3d-tiles-renderer';
+import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
+
+const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
+
+export function createGoogleView(el, attrEl, d, apiKey, onError) {
+  const { result: r, settings: s, grid: g } = d;
+  const W = el.clientWidth, H = el.clientHeight;
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio)); renderer.setSize(W, H);
+  el.appendChild(renderer.domElement);
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9cc3e6);
+  const camera = new THREE.PerspectiveCamera(50, W / H, 1, 20000);
+  const dist = Math.max(150, r.R * 4);
+  camera.position.set(dist * 0.45, dist * 0.75, dist * 0.6);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 0, 0); controls.maxPolarAngle = Math.PI * 0.49; controls.enableDamping = true;
+  controls.minDistance = 15; controls.maxDistance = 1500;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
+
+  // hauteur du sol au-dessus de l'ellipsoïde ≈ altitude IGN + ondulation du géoïde (~45-50 m en France)
+  const k = Math.floor(g.n / 2), alt = (g.mnt[k * g.n + k] || 0) + 47;
+  const draco = new DRACOLoader().setDecoderPath('./draco/');
+  const tiles = new TilesRenderer();
+  tiles.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: apiKey, autoRefreshToken: true }));
+  tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
+  tiles.registerPlugin(new TileCompressionPlugin());
+  tiles.registerPlugin(new TilesFadePlugin());
+  tiles.registerPlugin(new ReorientationPlugin({ lat: d.lat * Math.PI / 180, lon: d.lon * Math.PI / 180, height: alt }));
+  tiles.errorTarget = 6; // détail un peu supérieur au réglage par défaut, autour du point regardé
+  tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer);
+  scene.add(tiles.group);
+  let failed = false;
+  tiles.addEventListener('load-error', (e) => {
+    if (failed) return; failed = true;
+    const msg = String(e?.error?.message || e?.error || '');
+    onError(/40[013]|key|API/i.test(msg) ? 'Google 3D refusé : vérifiez la clé (API « Map Tiles » activée, site autorisé).' : 'Google 3D : erreur de chargement (' + msg.slice(0, 80) + ')');
+  });
+
+  // gabarit : posé sur la surface Google trouvée au centre (sol ou toit), dès que les tuiles sont là
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r.R, r.R, s.gabaritHeight, 64, 1, true),
+    new THREE.MeshBasicMaterial({ color: VCOL[r.verdict], transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }));
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.CylinderGeometry(r.R, r.R, s.gabaritHeight, 32)), new THREE.LineBasicMaterial({ color: VCOL[r.verdict] }));
+  const gab = new THREE.Group(); gab.add(cyl, edges); gab.visible = false; scene.add(gab);
+  if (d.wind) {
+    const to = (d.wind.fromDeg + 180) * Math.PI / 180, dir = new THREE.Vector3(Math.sin(to), 0, -Math.cos(to)), len = Math.max(30, r.R * 1.2);
+    gab.add(new THREE.ArrowHelper(dir, dir.clone().multiplyScalar(-len / 2).add(new THREE.Vector3(0, s.gabaritHeight + 25, 0)), len, 0x1d6fe0, len * 0.3, len * 0.18));
+  }
+  const ray = new THREE.Raycaster(); let placed = false, lastTry = 0;
+  const place = (t) => {
+    if (placed || t - lastTry < 800) return; lastTry = t;
+    ray.set(new THREE.Vector3(0, 2000, 0), new THREE.Vector3(0, -1, 0));
+    const hit = ray.intersectObject(tiles.group, true)[0];
+    if (hit) { gab.position.y = hit.point.y + s.gabaritHeight / 2 + 0.2; controls.target.set(0, hit.point.y, 0); gab.visible = true; placed = true; }
+  };
+
+  let raf = 0, alive = true;
+  const loop = (t) => {
+    if (!alive) return;
+    controls.update(); camera.updateMatrixWorld(); tiles.update(); place(t || 0);
+    renderer.render(scene, camera);
+    if (attrEl) { const a = tiles.getAttributions().map((x) => x.value).filter((v) => typeof v === 'string'); attrEl.textContent = 'Google' + (a.length ? ' · ' + [...new Set(a)].join(' · ') : ''); }
+    raf = requestAnimationFrame(loop);
+  };
+  loop();
+  const onResize = () => { const w = el.clientWidth, h = el.clientHeight; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); tiles.setResolutionFromRenderer(camera, renderer); };
+  window.addEventListener('resize', onResize);
+  return {
+    dispose() {
+      alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', onResize);
+      controls.dispose(); tiles.dispose(); draco.dispose(); renderer.dispose(); el.innerHTML = '';
+    },
+  };
+}

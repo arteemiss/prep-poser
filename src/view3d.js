@@ -1,16 +1,15 @@
 /** Vue 3D : relief + sursol (MNS), gabarit machine, couloirs, lignes, vent. Repère three : X est, Y haut, -Z nord. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { orthoUrl, loadBuildings } from './data.js';
+import { orthoUrl } from './data.js';
 import { cellXY } from './analysis.js';
-import { inPoly } from './roof.js';
 import { toL93, fromL93, fmtCoords } from './geo.js';
 
 const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 const LINE_H = { BT: 8, HTA: 12, HTB: 30, '?': 10 };
 const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 
-export function createView(el, legend, d, demo, formats = ['dm'], detailed = false) {
+export function createView(el, legend, d, demo, formats = ['dm']) {
   const nappe = true;
   const { grid: g, result: r, settings: s } = d;
   const zc = r.plane.z(0, 0);
@@ -68,79 +67,11 @@ export function createView(el, legend, d, demo, formats = ['dm'], detailed = fal
   const pickables = [terrain];
 
   // photo aérienne IGN drapée sur la surface
-  if ((!demo || d.photoUrl) && !(detailed && !demo && !d.photoUrl)) {
+  if (!demo || d.photoUrl) {
     new THREE.TextureLoader().setCrossOrigin('anonymous').load(d.photoUrl || orthoUrl(d.lat, d.lon, g.half, Math.min(2048, Math.max(s.quality.photo, Math.round(2 * g.half)))), (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; tintForPhoto(); mat.needsUpdate = true;
     });
   }
-
-  // --- option « 3D détaillée » (bouton ✨ dans la vue 3D, désactivée par défaut) ---
-  // Même surface drapée, mais : maille pleine résolution, photo HD, arbres adoucis (plus de « pains de sucre »),
-  // bâtiments IGN gardés nets, et façades unies au lieu de la photo étirée (« rideaux »).
-  if (detailed && (!demo || /testdetail/.test(location.search))) {
-    const px = Math.min(4096, Math.max(2048, Math.round(4 * g.half)));
-    new THREE.TextureLoader().setCrossOrigin('anonymous').load(orthoUrl(d.lat, d.lon, g.half, px), (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      const old = mat.map; mat.map = tex; mat.needsUpdate = true; old?.dispose();
-    }, undefined, () => { // photo HD refusée : photo normale
-      new THREE.TextureLoader().setCrossOrigin('anonymous').load(orthoUrl(d.lat, d.lon, g.half, s.quality.photo), (tex) => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
-    });
-    loadBuildings(d.lat, d.lon, g.half).catch(() => []).then((blds) => {
-      if (!alive) return;
-      const dg = buildDetailed(blds);
-      terrain.geometry.dispose(); terrain.geometry = dg;
-      mat.vertexColors = true; mat.needsUpdate = true;
-    });
-  }
-  function buildDetailed(blds) {
-    const n = g.n, isBld = new Uint8Array(n * n);
-    for (const bd of blds) { // emprises des bâtiments sur la grille
-      const [x0, y0, x1, y1] = bd.bbox;
-      const j0 = Math.max(0, Math.floor((x0 + g.half) / g.res)), j1 = Math.min(n - 1, Math.ceil((x1 + g.half) / g.res));
-      const i0 = Math.max(0, Math.floor((g.half - y1) / g.res)), i1 = Math.min(n - 1, Math.ceil((g.half - y0) / g.res));
-      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const [x, y] = cellXY(g, i, j); if (inPoly(x, y, bd.ring)) isBld[i * n + j] = 1; }
-    }
-    // sursol adouci hors bâtiments (moyenne pondérée 5 x 5) : houppiers arrondis, bruit LiDAR gommé
-    const H = new Float32Array(n * n), W = [1, 4, 6, 4, 1];
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      const k = i * n + j, raw = g.mnh ? Math.max(0, g.mnh[k] || 0) : 0;
-      if (isBld[k] || !g.mnh) { H[k] = raw; continue; }
-      let sum = 0, wt = 0;
-      for (let di = -2; di <= 2; di++) for (let dj = -2; dj <= 2; dj++) {
-        const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= n || jj >= n || isBld[ii * n + jj]) continue;
-        const w = W[di + 2] * W[dj + 2]; sum += w * Math.max(0, g.mnh[ii * n + jj] || 0); wt += w;
-      }
-      H[k] = wt ? sum / wt : raw;
-    }
-    const st = Math.max(1, Math.ceil(n / 700)), mm = Math.floor((n - 1) / st) + 1;
-    const pg = new THREE.PlaneGeometry(2 * g.half, 2 * g.half, mm - 1, mm - 1); pg.rotateX(-Math.PI / 2);
-    const pp = pg.attributes.position;
-    for (let a = 0; a < mm; a++) for (let b = 0; b < mm; b++) {
-      const i = Math.min(n - 1, a * st), j = Math.min(n - 1, b * st), t = g.mnt[i * n + j], [x, y] = cellXY(g, i, j);
-      pp.setXYZ(a * mm + b, x, (Number.isFinite(t) ? t - zc : 0) + H[i * n + j], -y);
-    }
-    const geo2 = pg.toNonIndexed(); pg.dispose();
-    const P = geo2.attributes.position, UV = geo2.attributes.uv, col = new Float32Array(P.count * 3);
-    const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), N = new THREE.Vector3();
-    for (let f = 0; f < P.count; f += 3) {
-      A.fromBufferAttribute(P, f); B.fromBufferAttribute(P, f + 1); C.fromBufferAttribute(P, f + 2);
-      N.subVectors(C, B).cross(B.clone().sub(A)).normalize();
-      const steep = Math.abs(N.y) < 0.45;
-      // façade : couleur unie prise en haut du mur (bord du toit), légèrement assombrie
-      let top = f; if (B.y > P.getY(top)) top = f + 1; if (C.y > P.getY(top)) top = f + 2;
-      for (let v = 0; v < 3; v++) {
-        const x = P.getX(f + v), y = -P.getZ(f + v), z = P.getY(f + v);
-        if (steep) UV.setXY(f + v, UV.getX(top), UV.getY(top));
-        const inZone = x * x + y * y <= r.R * r.R && z + zc - r.plane.z(x, y) > s.groundTol;
-        const shade = steep ? 0.78 : 1;
-        col.set(inZone ? [1, 0.45, 0.45] : [shade, shade, shade], (f + v) * 3);
-      }
-    }
-    geo2.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    geo2.computeVertexNormals();
-    return geo2;
-  }
-
 
   // --- gabarit machine : cylindre (au sol, ou en stationnaire si corde lisse) ---
   const hover = r.verdict === 'corde' ? r.rope.hover : 0;
