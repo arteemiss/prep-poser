@@ -499,7 +499,7 @@ const searchLayer = L.layerGroup().addTo(map);
 let search = null, searchId = 0;
 $('searchBtn').onclick = () => {
   const s = currentSettings(state), sel = $('searchCenter'); sel.innerHTML = '';
-  if (last) sel.add(new Option(lastLabel ? `${lastLabel.slice(0, 40)}` : 'Point analysé', 'last'));
+  if (last) sel.add(new Option('Ma DZ' + (lastLabel ? ` (${lastLabel.slice(0, 36)})` : ' (point analysé)'), 'last'));
   sel.add(new Option('Centre de la carte (croix)', 'map'));
   $('searchRadius').value = String(state.searchRadius || 500);
   $('searchCount').value = String(state.searchCount || 5);
@@ -508,7 +508,7 @@ $('searchBtn').onclick = () => {
 };
 $('searchDlg').addEventListener('close', () => {
   if ($('searchDlg').returnValue !== 'ok') return;
-  state.searchRadius = +$('searchRadius').value; state.searchCount = +$('searchCount').value; saveState(state);
+  state.searchRadius = Math.min(3000, Math.max(100, Math.round(+$('searchRadius').value || 500))); state.searchCount = +$('searchCount').value; saveState(state);
   let lat, lon;
   if ($('searchCenter').value === 'last' && last) ({ lat, lon } = last);
   else { const c = map.getCenter(); lat = c.lat; lon = c.lng; }
