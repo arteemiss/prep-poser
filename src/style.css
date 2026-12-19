@@ -85,6 +85,7 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 .fmtchk input { width: 20px; height: 20px; }
 #roofToggle { width: 100%; margin-bottom: 6px; min-height: 40px; }
 #google3d { left: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); }
+#earth3d { left: 170px; bottom: calc(10px + env(safe-area-inset-bottom)); background: #1d6fe0; border-color: #1d6fe0; color: #fff; font-weight: 600; }
 #google3d.on { background: #3b8eea; border-color: #3b8eea; color: #fff; }
 #searchBtn { right: 8px; top: calc(170px + env(safe-area-inset-top)); }
 #searchList { list-style: none; padding: 0; margin: 4px 0; }

@@ -1,13 +1,13 @@
 /**
  * Vue « Google 3D » (option) : maillages photoréalistes Google (comme Google Earth) autour de la DZ,
- * avec le gabarit machine posé dessus. Chargée seulement à la demande : 1 ouverture = 1 requête facturable
- * (1000 gratuites / mois chez Google), puis les tuiles sont gratuites pendant 3 h.
+ * diffusés par Cesium ion (offre gratuite Community, sans carte bancaire, usage perso),
+ * avec le gabarit machine posé dessus. Chargée seulement à la demande.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { TilesRenderer } from '3d-tiles-renderer';
-import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
+import { CesiumIonAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
 
 const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 
@@ -30,7 +30,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError) {
   const k = Math.floor(g.n / 2), alt = (g.mnt[k * g.n + k] || 0) + 47;
   const draco = new DRACOLoader().setDecoderPath('./draco/');
   const tiles = new TilesRenderer();
-  tiles.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: apiKey, autoRefreshToken: true }));
+  tiles.registerPlugin(new CesiumIonAuthPlugin({ apiToken: apiKey, assetId: '2275207', autoRefreshToken: true })); // 2275207 = Google Photorealistic 3D Tiles dans ion
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
   tiles.registerPlugin(new TileCompressionPlugin());
   tiles.registerPlugin(new TilesFadePlugin());
@@ -42,7 +42,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError) {
   tiles.addEventListener('load-error', (e) => {
     if (failed) return; failed = true;
     const msg = String(e?.error?.message || e?.error || '');
-    onError(/40[013]|key|API/i.test(msg) ? 'Google 3D refusé : vérifiez la clé (API « Map Tiles » activée, site autorisé).' : 'Google 3D : erreur de chargement (' + msg.slice(0, 80) + ')');
+    onError(/40[013]|token|unauthor/i.test(msg) ? 'Google 3D refusé : vérifiez le jeton Cesium ion (réglages ⚙), ou quota du mois atteint.' : 'Google 3D : erreur de chargement (' + msg.slice(0, 80) + ')');
   });
 
   // gabarit : posé sur la surface Google trouvée au centre (sol ou toit), dès que les tuiles sont là

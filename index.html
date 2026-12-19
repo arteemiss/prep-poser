@@ -55,9 +55,9 @@
       </label>
       <div id="fields"></div>
       <div class="row" style="display:block">Coordonnées affichées (tous profils)<div id="fmtList"></div></div>
-      <label class="row" style="display:block">Clé Google pour la « Google 3D » (facultatif)
-        <input id="googleKey" type="text" autocomplete="off" spellcheck="false" placeholder="AIza…" style="width:100%;margin-top:6px" />
-        <span class="small">Reste sur cet appareil, n'est jamais partagée. Limite : 30 ouvertures par jour (gratuité Google).</span>
+      <label class="row" style="display:block">Jeton Cesium ion pour la « Google 3D » (facultatif, gratuit)
+        <input id="googleKey" type="text" autocomplete="off" spellcheck="false" placeholder="eyJ…" style="width:100%;margin-top:6px" />
+        <span class="small">Compte gratuit sans carte bancaire. Le jeton reste sur cet appareil, il n'est jamais partagé. Limite : 30 ouvertures par jour.</span>
       </label>
       <label class="row">Qualité du relief et de la 3D (tous profils)
         <select id="qualitySel"></select>
@@ -113,7 +113,7 @@
     <div id="v3dCanvas"></div>
     <div id="v3dLegend"></div>
     <button id="close3d" class="fab">✕ Carte</button>
-    <button id="google3d" class="fab">🌍 Google 3D</button>
+    <button id="google3d" class="fab">🌐 Google 3D</button><button id="earth3d" class="fab">🌍 Google Earth</button>
     <div id="g3d" hidden><div id="g3dCanvas"></div><button id="g3dClose" class="fab">← 3D IGN</button><div id="g3dInfo"></div><div id="g3dAttr"></div></div>
   </div>
 

@@ -364,11 +364,12 @@ $('copyCoord') && ($('copyCoord').onclick = async () => {
 let view3d = null;
 /* ---------------- Google 3D (option, chargée seulement à la demande) ---------------- */
 let g3d = null;
-const G3D_CAP = 30; // ouvertures par jour : ~900/mois, sous les 1000 gratuites de Google
+if (/^AIza/.test(state.googleKey || '')) { state.googleKey = ''; saveState(state); } // ancienne clé Google payante : abandonnée
+const G3D_CAP = 30; // ouvertures par jour : ~900/mois, sous les 1000 gratuites de Cesium ion (Community)
 const g3dCount = () => { const t = new Date().toISOString().slice(0, 10); return state.g3d && state.g3d.day === t ? state.g3d.n : 0; };
 $('google3d').onclick = async () => {
   if (!last) return;
-  if (!state.googleKey) { toast('Ajoutez d\'abord votre clé Google dans ⚙ (réglages).'); return; }
+  if (!state.googleKey) { toast('Ajoutez d\'abord votre jeton Cesium ion gratuit dans ⚙ (réglages).'); return; }
   const used = g3dCount();
   if (used >= G3D_CAP) { toast(`Limite du jour atteinte (${G3D_CAP} ouvertures) pour rester gratuit. Retour demain.`); return; }
   busy('Chargement Google 3D…');
@@ -464,6 +465,7 @@ $('streetView').onclick = () => {
   window.open(`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${last.lat.toFixed(6)},${last.lon.toFixed(6)}`, '_blank', 'noopener');
 };
 
+$('earth3d').onclick = () => $('googleEarth').onclick();
 $('googleEarth').onclick = () => {
   if (!last) return;
   // vue 3D Google Earth centrée sur le point : ~400 m de distance, inclinée à 45°
