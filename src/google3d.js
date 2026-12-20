@@ -75,7 +75,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
   const linesGroup = new THREE.Group(); scene.add(linesGroup);
   const linePicks = [];
   if (g.half && d.lines) { const o = off; off = 0; addLines(linesGroup, d, g.half, ground, linePicks); if (d.lamps) addLamps(linesGroup, d.lamps.list, g.half, ground, linePicks); off = o; }
-  attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, formats, showDz: false, stackTop: 'calc(110px + env(safe-area-inset-top))',
+  const tools = attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, formats, half: g.half || 3000, showDz: false, stackTop: 'calc(110px + env(safe-area-inset-top))',
     pick: (rc) => rc.intersectObjects([tiles.group, linesGroup], true)[0] });
   const ray = new THREE.Raycaster(); let placed = false, lastTry = 0, t0 = -1;
   const place = (t) => {
@@ -91,7 +91,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
     if (placed && Math.abs(dy) < 0.3) return;
     gab.position.y = y + s.gabaritHeight / 2 + 0.2;
     controls.target.y += dy; camera.position.y += dy;
-    off = y - y0; linesGroup.position.y = off;
+    off = y - y0; linesGroup.position.y = off; tools.drawPins();
     gab.visible = true; placed = true;
   };
 

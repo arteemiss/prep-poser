@@ -120,3 +120,15 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 .inf-tag { background: rgba(17,22,28,.9); color: #fff; border: none; font-weight: 700; }
 .inf-tag::before { display: none; }
 #backToInfil { width: 100%; margin-bottom: 6px; min-height: 40px; }
+
+#pinBtn { right: 8px; top: calc(274px + env(safe-area-inset-top)); }
+#pinBtn.on, .pin-3d.on { background: #ff8c1a; color: #000; border-color: #ff8c1a; }
+.pin-3d { top: calc(10px + env(safe-area-inset-top)); right: 150px; }
+.pin-colors { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.pin-colors label { width: 36px; height: 36px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
+.pin-colors input { display: none; }
+.pin-colors label:has(input:checked) { border-color: #fff; box-shadow: 0 0 0 2px #000; }
+.pin-icon { display: flex; flex-direction: column; align-items: center; pointer-events: auto; }
+.pin-icon .dot { width: 16px; height: 16px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #000; }
+.pin-icon .lbl { margin-top: 2px; background: rgba(17,22,28,.85); color: #fff; font-size: 12px; padding: 1px 5px; border-radius: 6px; white-space: nowrap; }
+button.danger { background: #5a1d20; border-color: #e5484d; color: #fff; }

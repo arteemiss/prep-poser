@@ -135,7 +135,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
   // --- coordonnées en haut + outil de mesure ---
-  attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
+  attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, surface: sampleTop, half: g.half, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
 
   let raf = 0, alive = true;
   const loop = () => { if (!alive) return; controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop); };

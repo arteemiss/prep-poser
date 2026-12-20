@@ -27,6 +27,7 @@
   <button id="measureBtn" class="fab">📏 Mesurer</button>
   <button id="searchBtn" class="fab">🔎 DZ autour</button>
   <button id="visBtn" class="fab">👁 Intervisibilité</button>
+  <button id="pinBtn" class="fab">📍 Épingle</button>
   <div id="pickBar" hidden><span id="pickTxt"></span><button type="button" id="pickCancel">Annuler</button></div>
   <div id="crosshair"></div>
   <div id="hint">Touchez la carte ou cherchez une adresse pour analyser une zone.</div>
@@ -84,6 +85,16 @@
     </form>
   </dialog>
 
+  <dialog id="pinDlg">
+    <form method="dialog">
+      <h2 id="pinTitle">Épingle</h2>
+      <label class="row" style="display:block">Nom<input id="pinName" type="text" maxlength="40" placeholder="ex. ligne 8 m" style="width:100%;margin-top:6px" /></label>
+      <div class="row" style="display:block">Couleur<div id="pinColors" class="pin-colors"></div></div>
+      <label class="row">Hauteur au-dessus du sol (facultatif) <span><input id="pinH" type="number" min="0" max="300" step="0.5" style="width:5em" /> m</span></label>
+      <p class="small" id="pinCoords"></p>
+      <div class="btns"><button value="del" id="pinDel" class="danger">Supprimer</button><button value="cancel">Annuler</button><button value="ok" class="primary">OK</button></div>
+    </form>
+  </dialog>
   <dialog id="savedDlg">
     <form method="dialog">
       <h2>Mes DZ enregistrées</h2>

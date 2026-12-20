@@ -6,11 +6,13 @@ import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater, load
 import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
 import { decodeRoof, findPoles } from './roof.js';
+import { pinHooks } from './pinhooks.js';
 import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has('demo');
 let state = loadState();
+if (!Array.isArray(state.pins)) state.pins = []; // épingles de l'utilisateur (nom, couleur, hauteur), gardées sur l'appareil
 if (!state.lamps) state.lamps = { on: false, diameter: 300 }; // option lampadaires, désactivée par défaut
 if (!Array.isArray(state.coordFormats) || !state.coordFormats.length) state.coordFormats = ['dm'];
 const coords = (la, lo) => fmtCoords(la, lo, state.coordFormats);
@@ -40,9 +42,54 @@ let gpsMarker = null;
 let pickMode = null; // placement d'un point pour l'infiltration (observateur, départ) : la carte ne lance pas d'analyse
 map.on('click', (e) => {
   if (pickMode) return pickMode(e.latlng);
+  if (pinning) { editPin({ lat: e.latlng.lat, lon: e.latlng.lng }); return; }
   if (!measuring) lastLabel = null;
   if (measuring) addMeasure(e.latlng); else runAnalysis(e.latlng.lat, e.latlng.lng);
 });
+
+/* ---------------- Épingles (nom + couleur, carte et 3D) ---------------- */
+const PIN_COLORS = ['#ff8c1a', '#e5484d', '#f0d000', '#2fbf6b', '#3b8eea', '#b36bff', '#ffffff', '#111111'];
+let pinning = false;
+const pinLayer = L.layerGroup().addTo(map);
+function drawPins() {
+  pinLayer.clearLayers();
+  for (const p of state.pins) {
+    const icon = L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0],
+      html: `<div class="pin-icon" style="transform:translate(-50%,-22px)"><div class="dot" style="background:${p.color}"></div>${p.name ? `<div class="lbl">${esc(p.name)}${Number.isFinite(p.h) ? ' · ' + p.h + ' m' : ''}</div>` : ''}</div>` });
+    L.marker([p.lat, p.lon], { icon, zIndexOffset: 500 }).on('click', (ev) => { L.DomEvent.stop(ev); editPin(p); }).addTo(pinLayer);
+  }
+}
+/** Crée ou modifie une épingle. Renvoie l'épingle, 'del' si supprimée, ou null. */
+function editPin(pin) {
+  const isNew = !pin.id;
+  $('pinTitle').textContent = isNew ? 'Nouvelle épingle' : 'Modifier l\'épingle';
+  $('pinName').value = pin.name || '';
+  $('pinH').value = Number.isFinite(pin.h) ? pin.h : '';
+  const col = pin.color || state.lastPinColor || PIN_COLORS[0];
+  $('pinColors').innerHTML = PIN_COLORS.map((c) => `<label style="background:${c}"><input type="radio" name="pinCol" value="${c}" ${c === col ? 'checked' : ''}></label>`).join('');
+  $('pinCoords').textContent = coords(pin.lat, pin.lon).join(' · ');
+  $('pinDel').hidden = isNew;
+  $('pinDlg').returnValue = '';
+  $('pinDlg').showModal(); setTimeout(() => $('pinName').focus(), 50);
+  return new Promise((resolve) => {
+    $('pinDlg').addEventListener('close', () => {
+      const v = $('pinDlg').returnValue;
+      if (v === 'del') { state.pins = state.pins.filter((p) => p !== pin); saveState(state); drawPins(); return resolve('del'); }
+      if (v !== 'ok') return resolve(null);
+      const h = parseFloat(String($('pinH').value).replace(',', '.'));
+      Object.assign(pin, { name: $('pinName').value.trim(), color: (document.querySelector('input[name="pinCol"]:checked') || {}).value || col, h: Number.isFinite(h) && h >= 0 ? h : undefined });
+      if (isNew) { pin.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5); state.pins.push(pin); }
+      state.lastPinColor = pin.color; saveState(state); drawPins(); resolve(pin);
+    }, { once: true });
+  });
+}
+$('pinBtn').onclick = () => {
+  pinning = !pinning; $('pinBtn').classList.toggle('on', pinning);
+  $('pinBtn').textContent = pinning ? '✕ Fin épingles' : '📍 Épingle';
+  if (pinning && measuring) $('measureBtn').onclick();
+  if (pinning) toast('Touchez la carte pour planter une épingle (ou une épingle pour la modifier).');
+};
+pinHooks.list = () => state.pins; pinHooks.edit = editPin;
 
 /* ---------------- Mesure sur la carte ---------------- */
 let measuring = false, mPts = [];
@@ -64,6 +111,7 @@ function addMeasure(ll) {
   tip(`${fmtDist(prev.distanceTo(ll))} · ${String(Math.round(bearing(prev, ll))).padStart(3, '0')}°` + (mPts.length > 2 ? `<br>total ${fmtDist(total)}` : ''));
 }
 $('measureBtn').onclick = () => {
+  if (!measuring && pinning) $('pinBtn').onclick();
   measuring = !measuring; mPts = []; mLayer.clearLayers();
   $('measureBtn').classList.toggle('on', measuring);
   $('measureBtn').textContent = measuring ? '✕ Fin mesure' : '📏 Mesurer';
@@ -513,6 +561,9 @@ $('shareDz').onclick = async () => {
   const { result: r, settings: s, wind } = last;
   const name = lastLabel || 'DZ';
   const cfg = {}; for (const f of FIELDS) cfg[f.key] = s[f.key]; cfg.rope = s.rope; cfg.requireCorridor = !!s.requireCorridor; cfg.roof = !!s.roof;
+  const near = state.pins.filter((p) => map.distance([p.lat, p.lon], [last.lat, last.lon]) < 1500).slice(0, 30)
+    .map((p) => [+p.lat.toFixed(6), +p.lon.toFixed(6), p.name || '', p.color, Number.isFinite(p.h) ? p.h : null]);
+  if (near.length) cfg.pins = near;
   const url = `${location.origin}${location.pathname}?dz=${last.lat.toFixed(6)},${last.lon.toFixed(6)}&n=${encodeURIComponent(name)}&pn=${encodeURIComponent(state.current)}&c=${b64u(cfg)}`;
   const lines = [
     `🚁 ${name} : ${LABELS[r.verdict]}`,
@@ -536,6 +587,11 @@ $('shareDz').onclick = async () => {
     const cfg = q.get('c') ? unb64u(q.get('c')) : null;
     if (cfg) {
       const pname = `${q.get('pn') || 'Profil'} (partagé)`;
+      if (Array.isArray(cfg.pins)) { // épingles partagées : ajoutées si pas déjà présentes
+        for (const [la, lo, nm, co, h] of cfg.pins) if (!state.pins.some((p) => Math.abs(p.lat - la) < 1e-6 && Math.abs(p.lon - lo) < 1e-6))
+          state.pins.push({ id: Math.random().toString(36).slice(2, 10), lat: la, lon: lo, name: nm, color: co, h: h ?? undefined });
+        delete cfg.pins; drawPins();
+      }
       state.profiles[pname] = cfg; state.current = pname; saveState(state); updateTag();
     }
   } catch { toast('Configuration du lien illisible : réglages actuels utilisés.'); }
@@ -941,3 +997,5 @@ async function openInfil3d() {
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
   busy(false);
 }
+
+drawPins(); // épingles gardées sur l'appareil
