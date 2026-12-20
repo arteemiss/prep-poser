@@ -3,11 +3,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { orthoUrl } from './data.js';
 import { cellXY } from './analysis.js';
-import { toL93, fromL93, fmtCoords } from './geo.js';
+import { addLines, addLamps, attachMeasure, label } from './tools3d.js';
 
 const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
-const LINE_H = { BT: 8, HTA: 12, HTB: 30, '?': 10 };
-const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 
 export function createView(el, legend, d, demo, formats = ['dm']) {
   const nappe = true;
@@ -32,6 +30,10 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   const ground = (x, y) => { // altitude MNT relative au centre de la zone
     const j = Math.min(g.n - 1, Math.max(0, Math.floor((x + g.half) / g.res))), i = Math.min(g.n - 1, Math.max(0, Math.floor((g.half - y) / g.res)));
     const v = g.mnt[i * g.n + j]; return Number.isFinite(v) ? v - zc : 0;
+  };
+  const sampleTop = (x, y) => { // sol + sursol (toit, arbre)
+    const j = Math.min(g.n - 1, Math.max(0, Math.floor((x + g.half) / g.res))), i = Math.min(g.n - 1, Math.max(0, Math.floor((g.half - y) / g.res)));
+    const h = g.mnh ? g.mnh[i * g.n + j] : 0; return ground(x, y) + (Number.isFinite(h) ? h : 0);
   };
 
   // --- surface ---
@@ -103,40 +105,9 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     }
   }
 
-  // --- lignes électriques (hauteur supposée : non fournie par les données) ---
-  // Tracées épaisses pour rester visibles de loin, avec leur trace au sol en pointillés.
-  let lines3d = 0;
-  const inside = (x, y) => Math.abs(x) < g.half && Math.abs(y) < g.half;
-  for (const l of d.lines) {
-    const runs = []; let cur = [];
-    const push = (x, y) => { if (inside(x, y)) cur.push([x, y]); else if (cur.length) { runs.push(cur); cur = []; } };
-    for (let k = 0; k < l.pts.length; k++) {
-      const [x1, y1] = l.pts[k];
-      if (k > 0) { // densifie pour suivre le relief
-        const [x0, y0] = l.pts[k - 1], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 4);
-        for (let q = 1; q < n; q++) push(x0 + (x1 - x0) * q / n, y0 + (y1 - y0) * q / n);
-      }
-      push(x1, y1);
-    }
-    if (cur.length) runs.push(cur);
-    const hh = LINE_H[l.kind] || 10, color = LINE_C[l.kind] || 0xffd400;
-    for (const run of runs) {
-      if (run.length < 2) continue;
-      lines3d++;
-      const air = run.map(([x, y]) => new THREE.Vector3(x, ground(x, y) + hh, -y));
-      const curve = new THREE.CatmullRomCurve3(air, false, 'centripetal');
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, run.length * 2), l.kind === 'HTB' ? 0.5 : 0.3, 6), new THREE.MeshBasicMaterial({ color }));
-      tube.userData.line = l; scene.add(tube); pickables.push(tube);
-      const gl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(run.map(([x, y]) => new THREE.Vector3(x, ground(x, y) + 0.5, -y))), new THREE.LineDashedMaterial({ color, dashSize: 3, gapSize: 2 }));
-      gl.computeLineDistances(); scene.add(gl);
-    }
-    // poteaux / pylônes schématiques aux sommets d'origine
-    for (const [x, y] of l.pts) {
-      if (!inside(x, y)) continue;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, hh, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }));
-      pole.position.set(x, ground(x, y) + hh / 2, -y); scene.add(pole);
-    }
-  }
+  // --- lignes électriques (hauteur supposée) ---
+  const lines3d = addLines(scene, d, g.half, ground, pickables);
+  const lamps3d = d.lamps ? addLamps(scene, d.lamps.list, g.half, ground, pickables) : 0;
 
   // --- vent : flèche au-dessus de la zone ---
   if (d.wind) {
@@ -148,66 +119,23 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   }
   // nord
   scene.add(label('N', new THREE.Vector3(0, ground(0, g.half * 0.9) + 15, -g.half * 0.9), 0xffffff));
+  // toit sous le point (mode toit ou corde lisse) : étiquette pente + matériau
+  const ri = r.roofInfo;
+  if (ri && (r.roof || ri.building)) {
+    const hc = sampleTop(0, 0);
+    scene.add(label(`Toit ${ri.slope.toFixed(0)}°${ri.material ? ' · ' + ri.material : ''}`, new THREE.Vector3(0, hc + s.gabaritHeight + (hover || 0) + 10, 0), 0xffffff));
+  }
 
   legend.innerHTML = `<div class="small">Relief : ${g.source} · maille ${g.res * step} m</div>` + `<div><i style="background:#${VCOL[r.verdict].toString(16).padStart(6, '0')}"></i>Gabarit Ø ${s.diameter} m × ${s.gabaritHeight} m${hover ? ` à ${hover} m (corde lisse)` : ''}</div>`
     + (r.bestAxis ? '<div><i style="background:#5ad0ff"></i>Couloirs de l\'axe conseillé</div>' : '')
     + '<div><i style="background:#e5484d"></i>Obstacle dans la zone</div>'
     + (lines3d ? '<div><i style="background:#ffd400"></i>Ligne BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>'
       : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
+    + (lamps3d ? `<div><i style="background:#ffe14d"></i>Lampadaires / mâts (${lamps3d})</div>` : '')
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
   // --- coordonnées en haut + outil de mesure ---
-  // Toucher un point (sol, arbre, toit, ligne) affiche ses coordonnées, sa hauteur et sa distance à la DZ.
-  // Bouton « Mesurer » : le 1er point touché est le départ, les suivants sont mesurés depuis le point précédent.
-  const [cx, cy] = toL93(d.lat, d.lon);
-  const coordsAt = (x, y) => { const [la, lo] = fromL93(cx + x, cy + y); return fmtCoords(la, lo, formats); };
-  const stack = document.createElement('div'); stack.className = 'v3d-stack'; el.appendChild(stack);
-  const top = document.createElement('div'); top.className = 'v3d-coords';
-  top.innerHTML = `<b>DZ</b> ${coordsAt(0, 0).join(' · ')}`; stack.appendChild(top);
-  const measures = new THREE.Group(); scene.add(measures);
-  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-  let downAt = null, lastPt = null, total = 0, measuring = false;
-  const info = document.createElement('div'); info.className = 'measure-info'; info.hidden = true; stack.appendChild(info);
-  const mBtn = document.createElement('button'); mBtn.className = 'fab measure-3d'; mBtn.textContent = '📏 Mesurer'; el.appendChild(mBtn);
-  const clearAll = () => { measures.children.slice().forEach((o) => { measures.remove(o); o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); }); lastPt = null; total = 0; info.hidden = true; };
-  mBtn.onclick = (e) => {
-    e.stopPropagation(); measuring = !measuring; clearAll();
-    mBtn.classList.toggle('on', measuring); mBtn.textContent = measuring ? '✕ Fin mesure' : '📏 Mesurer';
-    if (measuring) { info.innerHTML = 'Touchez le <b>point de départ</b>, puis les points à mesurer.'; info.hidden = false; }
-  };
-  const disposeObj = (o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); };
-  const onDown = (e) => { downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; };
-  const onUp = (e) => {
-    if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8 || performance.now() - downAt.t > 400) return;
-    const rect = renderer.domElement.getBoundingClientRect();
-    ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
-    const hit = ray.intersectObjects(pickables, false)[0]; if (!hit) return;
-    const p = hit.point, x = p.x, y = -p.z;
-    const horiz = Math.hypot(x, y), fromEdge = horiz - r.R, aboveGround = p.y - ground(x, y);
-    if (!measuring) measures.children.slice().forEach((o) => { measures.remove(o); disposeObj(o); }); // hors mesure : un seul point à la fois
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 8), new THREE.MeshBasicMaterial({ color: measuring && !lastPt ? 0x3fd07a : 0xffffff, depthTest: false }));
-    dot.position.copy(p); dot.renderOrder = 10; measures.add(dot);
-    if (aboveGround > 1) measures.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([p, new THREE.Vector3(p.x, ground(x, y), p.z)]), new THREE.LineBasicMaterial({ color: 0xffffff })));
-    const az = (a) => String(Math.round((a + 360) % 360)).padStart(3, '0');
-    let html = `<span class="small">${coordsAt(x, y).join(' · ')}</span><br>Hauteur au-dessus du sol : <b>${aboveGround.toFixed(1)} m</b> · DZ : ${Math.round(horiz)} m (${fromEdge > 0 ? Math.round(fromEdge) + ' m du bord' : 'dans la zone'}), az. ${az(Math.atan2(x, y) * 180 / Math.PI)}°`;
-    if (hit.object.userData.line) html += `<br>Ligne ${hit.object.userData.line.kind} (${hit.object.userData.line.src}), hauteur supposée`;
-    if (measuring) {
-      if (!lastPt) { html = '<b>Départ</b> · ' + html; measures.add(label('Départ', p.clone().add(new THREE.Vector3(0, 6, 0)), 0x3fd07a)); }
-      else {
-        const dh = Math.hypot(p.x - lastPt.x, p.z - lastPt.z), dz = p.y - lastPt.y, d3 = Math.hypot(dh, dz); total += dh;
-        const seg = new THREE.Line(new THREE.BufferGeometry().setFromPoints([lastPt, p]), new THREE.LineDashedMaterial({ color: 0xffff00, dashSize: 2, gapSize: 1, depthTest: false }));
-        seg.computeLineDistances(); measures.add(seg);
-        measures.add(label(`${Math.round(dh)} m`, lastPt.clone().lerp(p, 0.5).add(new THREE.Vector3(0, 5, 0)), 0xffff00));
-        html = `<b>${Math.round(dh)} m</b> à plat · ${Math.round(d3)} m en direct · dénivelé ${dz >= 0 ? '+' : ''}${dz.toFixed(1)} m · az. ${az(Math.atan2(p.x - lastPt.x, -(p.z - lastPt.z)) * 180 / Math.PI)}°`
-          + (total > dh + 0.5 ? ` · total ${Math.round(total)} m` : '') + '<br>' + html;
-      }
-      lastPt = p.clone();
-    }
-    info.innerHTML = html; info.hidden = false;
-  };
-  renderer.domElement.addEventListener('pointerdown', onDown);
-  renderer.domElement.addEventListener('pointerup', onUp);
+  attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
 
   let raf = 0, alive = true;
   const loop = () => { if (!alive) return; controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop); };
@@ -223,11 +151,3 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   };
 }
 
-function label(text, position, color) {
-  const c = document.createElement('canvas'), ctx = c.getContext('2d'); c.width = 512; c.height = 96;
-  ctx.font = 'bold 54px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = 10; ctx.strokeStyle = '#000a'; ctx.strokeText(text, 256, 48);
-  ctx.fillStyle = '#' + color.toString(16).padStart(6, '0'); ctx.fillText(text, 256, 48);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
-  sp.position.copy(position); sp.scale.set(28, 5.25, 1); return sp;
-}

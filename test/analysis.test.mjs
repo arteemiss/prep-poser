@@ -49,4 +49,13 @@ r = analyse(grid(() => 100, bld2), { ...S, diameter: 20, roof: true, rope: { ena
 const ed = findEdicules(grid(() => 100, bld2), r.plane, [[-15, -40], [15, -40], [15, 40], [-15, 40]]);
 assert.equal(ed.length, 1); assert.ok(Math.abs(ed[0].x - 6) < 1 && Math.abs(ed[0].y - 10) < 1);
 assert.equal(decodeRoof('10'), 'tuiles'); assert.equal(decodeRoof('24'), 'ardoises + béton'); assert.equal(decodeRoof('00'), null);
+{ // mâts LiDAR : un lampadaire isolé détecté, un arbre (houppier large) ignoré
+  const { findPoles } = await import('../src/roof.js');
+  const n = 100, res = 1, half = 50, mnh = new Float32Array(n * n);
+  const set = (x, y, h) => { const j = Math.floor((x + half) / res), i = Math.floor((half - y) / res); mnh[i * n + j] = h; };
+  set(10, 10, 8);
+  for (let dx = -3; dx <= 3; dx++) for (let dy = -3; dy <= 3; dy++) set(-20 + dx, -15 + dy, 9 - Math.hypot(dx, dy));
+  const p = findPoles({ n, res, half, mnh });
+  assert.equal(p.length, 1); assert.ok(Math.abs(p[0].x - 10.5) < 1 && Math.abs(p[0].h - 8) < 0.01);
+}
 console.log('analysis OK', r.bestAxis, r.freeDiameter);

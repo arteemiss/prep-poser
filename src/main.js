@@ -2,15 +2,16 @@ import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
 import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName, COORD_FORMATS, fmtCoords } from './geo.js';
-import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater, loadBands } from './data.js';
+import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater, loadBands, loadLamps } from './data.js';
 import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
-import { decodeRoof, findEdicules } from './roof.js';
+import { decodeRoof, findPoles } from './roof.js';
 import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has('demo');
 let state = loadState();
+if (!state.lamps) state.lamps = { on: false, diameter: 300 }; // option lampadaires, désactivée par défaut
 if (!Array.isArray(state.coordFormats) || !state.coordFormats.length) state.coordFormats = ['dm'];
 const coords = (la, lo) => fmtCoords(la, lo, state.coordFormats);
 let last = null;
@@ -36,8 +37,12 @@ $('baseToggle').onclick = () => {
 const overlay = L.layerGroup().addTo(map);
 let gpsMarker = null;
 
-map.on('click', (e) => { if (!measuring) lastLabel = null; });
-map.on('click', (e) => (measuring ? addMeasure(e.latlng) : runAnalysis(e.latlng.lat, e.latlng.lng)));
+let pickMode = null; // placement d'un point pour l'infiltration (observateur, départ) : la carte ne lance pas d'analyse
+map.on('click', (e) => {
+  if (pickMode) return pickMode(e.latlng);
+  if (!measuring) lastLabel = null;
+  if (measuring) addMeasure(e.latlng); else runAnalysis(e.latlng.lat, e.latlng.lng);
+});
 
 /* ---------------- Mesure sur la carte ---------------- */
 let measuring = false, mPts = [];
@@ -132,6 +137,7 @@ let runId = 0;
 async function runAnalysis(lat, lon) {
   const id = ++runId;
   $('hint').hidden = true;
+  if (infil && (Math.abs(infil.lat - lat) > 1e-7 || Math.abs(infil.lon - lon) > 1e-7)) clearInfil(); // nouvelle DZ : l'ancien itinéraire n'a plus de sens
   if (!DEMO && !inMetropole(lat, lon)) return toast('Seule la France métropolitaine est couverte (données IGN).');
   const s = currentSettings(state);
   const half = Math.max(Math.ceil(s.diameter / 2 + 10), Math.round(s.window3d / 2)); // fenêtre relief/3D limitée (fluidité)
@@ -141,23 +147,31 @@ async function runAnalysis(lat, lon) {
   drawPending(lat, lon, s);
   busy('Téléchargement du relief…');
   try {
-    let grid, linesInfo, wind;
+    let grid, linesInfo, wind, lamps = null;
+    const lampR = state.lamps.diameter / 2;
     if (DEMO) {
       const demo = await import('./demo.js');
-      ({ grid, linesInfo, wind } = demo.demoData(half, gridRes));
+      let dl; ({ grid, linesInfo, wind, lamps: dl } = demo.demoData(half, gridRes, /demo=toit/.test(location.search)));
+      if (state.lamps.on) lamps = { ok: true, radius: lampR, list: dl.filter((l) => Math.hypot(l.x, l.y) <= lampR) };
     } else {
+      const pLamps = state.lamps.on ? loadLamps(lat, lon, lampR).then((list) => ({ ok: true, radius: lampR, list }), (e) => ({ ok: false, err: String(e && e.message || e).slice(0, 60), radius: lampR, list: [] })) : null;
       const pWind = loadWind(lat, lon).catch(() => null);
       const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 3, total: 3 }));
       grid = await loadGrid(lat, lon, half, gridRes);
       busy('Lignes électriques et vent…');
-      [linesInfo, wind] = await Promise.all([pLines, pWind]);
+      [linesInfo, wind, lamps] = await Promise.all([pLines, pWind, pLamps]);
     }
     if (id !== runId) return;
+    if (lamps) { // + mâts repérés au LiDAR (sans réseau), sans doublon avec OSM
+      const poles = findPoles(grid, lampR).filter((p) => !lamps.list.some((l) => Math.hypot(l.x - p.x, l.y - p.y) < 3));
+      lamps = { ...lamps, osm: lamps.list.length, lidar: poles.length, list: lamps.list.concat(poles) };
+    }
     const result = analyse(grid, s, linesInfo.lines, wind);
-    last = { lat, lon, grid, lines: linesInfo.lines, linesInfo, wind, result, settings: s, half };
+    last = { lat, lon, grid, lines: linesInfo.lines, linesInfo, wind, lamps, result, settings: s, half };
     busy(false);
     if (!result.ok) { toast(result.error); return; }
     draw(last); showSheet(last); updateCoordBar();
+    if (wantsAutoRoof(last)) { const d = last; await attachRoofInfo(d, true); if (d === last && id === runId) { draw(last); showSheet(last); } }
     // précharge discrètement le module 3D pour qu'il s'ouvre vite
     (window.requestIdleCallback || setTimeout)(() => import('./view3d.js').catch(() => {}));
   } catch (e) {
@@ -210,9 +224,10 @@ function draw(d) {
     L.polyline([from, to], { color: '#fff', weight: 3, dashArray: '10 6' }).addTo(overlay)
       .bindTooltip(`Axe conseillé : cap ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°`);
   }
-  // édicules (accès probable au toit)
-  if (r.roofInfo) for (const e of r.roofInfo.edicules) {
-    L.circleMarker(ll(e.x, e.y), { radius: 6, color: '#000', weight: 1, fillColor: '#b36bff', fillOpacity: 1 }).bindTooltip('Édicule : accès probable').addTo(overlay);
+  // lampadaires (option)
+  if (d.lamps) for (const l of d.lamps.list) {
+    L.circleMarker(ll(l.x, l.y), { radius: 4, color: '#000', weight: 1, fillColor: '#ffe14d', fillOpacity: 1 })
+      .bindTooltip(`${l.lidar ? 'Mât repéré au LiDAR' : 'Lampadaire (OSM)'} ${l.known ? l.h + ' m' : '≈ 8 m (supposé)'}`).addTo(overlay);
   }
   // vent
   if (d.wind) {
@@ -244,17 +259,22 @@ function showSheet(d) {
   rows.push(['Dévers', `<span class="${cls(r.slope <= s.maxSlope)}">${r.slope.toFixed(1)}° / ${s.maxSlope}°</span>` + (r.slope > 1 ? ` <span class="small">pente vers ${azName(r.plane.downAz)}</span>` : '')]);
   rows.push(['Obstacles dans la zone', r.obstacleInZone ? `<span class="bad">${Math.round(r.obstacleArea)} m², max ${r.obstacleMax.toFixed(1)} m</span>` : '<span class="ok">aucun</span>']);
   rows.push(['Ligne électrique la plus proche', Number.isFinite(r.nearestLine) ? `<span class="${r.lineInZone ? 'bad' : r.lineNear.length ? 'warn' : 'ok'}">${Math.round(r.nearestLine)} m</span>` : '<span class="ok">aucune connue</span>']);
-  if (r.roof && r.roofInfo) {
+  if (r.roofInfo && (r.roof || r.roofInfo.building)) {
     const ri = r.roofInfo;
-    rows.push(['Toit', `pente ${r.slope.toFixed(1)}° (${r.slope < 5 ? 'toit-terrasse' : 'toit en pente'})`]);
+    if (!r.roof) rows.push(['<b>Toit sous le point</b>', '<span class="small">pour la corde lisse</span>']);
+    rows.push(['Toit', `pente ${ri.slope.toFixed(1)}° (${ri.slope < 5 ? 'toit-terrasse' : 'toit en pente'})`]);
     rows.push(['Matériau (cadastre, IGN)', ri.material ? esc(ri.material) : '<span class="small">non renseigné</span>']);
     if (ri.height || ri.floors) rows.push(['Bâtiment', [ri.height ? `${Math.round(ri.height)} m` : '', ri.floors ? `${ri.floors} étages` : '', ri.usage ? esc(ri.usage) : ''].filter(Boolean).join(' · ')]);
-    rows.push(['Accès probable (édicules)', ri.edicules.length
-      ? ri.edicules.map((e) => `${Math.round(Math.hypot(e.x, e.y))} m ${azName((Math.atan2(e.x, e.y) * 180 / Math.PI + 360) % 360)} (${Math.round(e.area)} m²)`).join('<br>') + '<br><span class="small">indice LiDAR à confirmer sur la photo</span>'
-      : '<span class="small">aucun repéré</span>']);
   }
   rows.push(['Diamètre dégagé autour du point', `${r.freeDiameter >= r.R * 6 - 1 ? '> ' : '≈ '}${Math.round(r.freeDiameter)} m`]);
   rows.push(['Lignes trouvées (Ø ' + fmtDist(s.mapDiameter) + ')', String(d.lines.length)]);
+  if (d.lamps) {
+    const ls = d.lamps.list, near = ls.length ? Math.min(...ls.map((l) => Math.hypot(l.x, l.y))) : Infinity;
+    const inZone = ls.filter((l) => Math.hypot(l.x, l.y) <= r.R);
+    const src = `<br><span class="small">OSM ${d.lamps.ok ? '✓ ' + (d.lamps.osm ?? ls.length) : '✗' + (d.lamps.err ? ' (' + esc(d.lamps.err) + ')' : '')} · LiDAR ${d.lamps.lidar ?? 0} (mâts isolés, à confirmer)</span>`;
+    rows.push(['Lampadaires (Ø ' + fmtDist(d.lamps.radius * 2) + ')', (ls.length ? `${ls.length} · le plus proche <span class="${inZone.length ? 'bad' : near < r.R + 15 ? 'warn' : 'ok'}">${Math.round(near)} m</span>` : '<span class="small">aucun repéré</span>') + src]);
+    if (inZone.length && !r.warnings.some((w) => w.startsWith('Lampadaire'))) r.warnings.push(`Lampadaire dans la zone (${inZone.length}, hauteur ${inZone[0].known ? inZone[0].h + ' m' : '≈ 8 m supposée'}) : à vérifier`);
+  }
   const clear = r.sectors.filter((x) => x.clear).map((x) => azName(x.az));
   rows.push(['Couloirs dégagés', clear.length ? (clear.length === 16 ? 'tous' : clear.join(' ')) : '<span class="bad">aucun</span>']);
   if (r.bestAxis) rows.push(['Axe conseillé', `cap ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°` + (r.bestAxis.both ? '' : ' <span class="warn">(un seul côté)</span>')]);
@@ -273,30 +293,40 @@ function showSheet(d) {
   tg.onclick = () => toggleRoof(!r.roof);
   $('details').prepend(tg);
   $('sheetBtns').hidden = false;
+  if (infil) {
+    const bi = document.createElement('button'); bi.id = 'backToInfil'; bi.className = 'backBtn'; bi.textContent = infil.routes ? '🥷 Retour à l\'itinéraire' : '👁 Retour à l\'intervisibilité';
+    bi.onclick = showInfilPanel; $('details').prepend(bi);
+  }
   if (search && search.results.length) {
     const bk = document.createElement('button'); bk.id = 'backToList'; bk.textContent = `☰ Retour aux ${search.results.length} propositions`;
     bk.onclick = showSearchList; $('details').prepend(bk);
   }
 }
+/** Infos toit (matériau IGN, pente LiDAR, édicules) : bouton toit, ou automatique en corde lisse si le point est sur un bâtiment. */
+async function attachRoofInfo(d, quiet) {
+  const r = d.result;
+  const rr = r.roof ? r : analyse(d.grid, { ...d.settings, roof: true }, d.lines, d.wind); // calcul local, sans réseau
+  if (!rr.ok) return;
+  let bld = d.building;
+  if (bld === undefined && !DEMO) { if (!quiet) busy('Infos du toit…'); try { bld = await loadBuildingAt(d.lat, d.lon); } catch { bld = null; } if (!quiet) busy(false); }
+  d.building = bld ?? null;
+  r.roofInfo = {
+    slope: rr.slope,
+    material: bld ? decodeRoof(bld.props.materiaux_de_la_toiture) : null,
+    floors: bld ? bld.props.nombre_d_etages : null,
+    height: bld ? bld.props.hauteur : null,
+    usage: bld ? bld.props.usage_1 : null,
+    building: !!bld || DEMO,
+  };
+}
+const wantsAutoRoof = (d) => d.result.ok && !d.result.roof && d.settings.rope && d.settings.rope.enabled && d.result.onBuilding > 3;
 async function toggleRoof(on) {
   if (!last) return;
   const s = { ...last.settings, roof: on };
   const result = analyse(last.grid, s, last.lines, last.wind);
   if (!result.ok) return toast(result.error);
   last = { ...last, settings: s, result };
-  if (on) {
-    // infos toit : bâtiment IGN (léger, une seule entité) + édicules repérés au LiDAR
-    let bld = last.building;
-    if (bld === undefined && !DEMO) { busy('Infos du toit…'); try { bld = await loadBuildingAt(last.lat, last.lon); } catch { bld = null; } busy(false); }
-    last.building = bld ?? null;
-    result.roofInfo = {
-      material: bld ? decodeRoof(bld.props.materiaux_de_la_toiture) : null,
-      floors: bld ? bld.props.nombre_d_etages : null,
-      height: bld ? bld.props.hauteur : null,
-      usage: bld ? bld.props.usage_1 : null,
-      edicules: findEdicules(last.grid, result.plane, bld ? bld.ring : null),
-    };
-  }
+  if (on) await attachRoofInfo(last);
   draw(last); showSheet(last);
 }
 /* ---------------- DZ enregistrées ---------------- */
@@ -313,7 +343,7 @@ $('saveDz').onclick = async () => {
     await saveDZ({ id: Date.now().toString(36), name: name.trim(), lat: last.lat, lon: last.lon, savedAt: Date.now(),
       verdict: last.result.verdict, profile: state.current, settings: last.settings,
       grid: { n: g.n, res: g.res, half: g.half, mnt: g.mnt, mnh: g.mnh, source: g.source },
-      linesInfo: last.linesInfo, wind: last.wind, photo, demo: DEMO });
+      linesInfo: last.linesInfo, wind: last.wind, lamps: last.lamps || null, photo, demo: DEMO });
     toast('DZ enregistrée sur cet appareil (★ en haut pour la retrouver).');
   } catch (e) { toast('Enregistrement impossible : ' + e.message); }
   busy(false);
@@ -340,7 +370,7 @@ async function openSaved(id) {
   ++runId; // annule une analyse en cours
   const g = { ...z.grid }; const s = z.settings;
   const result = analyse(g, s, z.linesInfo.lines, z.wind);
-  last = { lat: z.lat, lon: z.lon, grid: g, lines: z.linesInfo.lines, linesInfo: z.linesInfo, wind: z.wind, result, settings: s, half: g.half,
+  last = { lat: z.lat, lon: z.lon, grid: g, lines: z.linesInfo.lines, linesInfo: z.linesInfo, wind: z.wind, lamps: z.lamps || null, result, settings: s, half: g.half,
     saved: z, photoUrl: z.photo ? URL.createObjectURL(z.photo) : null };
   lastLabel = z.name;
   map.setView([z.lat, z.lon], 17);
@@ -379,7 +409,7 @@ $('google3d').onclick = async () => {
     $('g3d').hidden = false;
     $('g3dInfo').innerHTML = `<b>DZ</b> ${coords(last.lat, last.lon).join(' · ')} · Google 3D ${used + 1}/${G3D_CAP} aujourd'hui`;
     try { g3d?.dispose(); } catch { /* rien */ }
-    g3d = mod.createGoogleView($('g3dCanvas'), $('g3dAttr'), last, state.googleKey, (msg) => toast(msg));
+    g3d = mod.createGoogleView($('g3dCanvas'), $('g3dAttr'), last, state.googleKey, (msg) => toast(msg), state.coordFormats);
   } catch (e) { toast('Google 3D impossible : ' + e.message); $('g3d').hidden = true; }
   busy(false);
 };
@@ -412,6 +442,7 @@ function fillSettings() {
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/> ${f.label}</label>`).join('');
   $('corrOn').checked = !!s.requireCorridor;
+  $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
   $('googleKey').value = state.googleKey || '';
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
   $('delProfile').disabled = Object.keys(state.profiles).length < 2;
@@ -440,7 +471,9 @@ $('delProfile').onclick = () => {
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
-  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; state.googleKey = $('googleKey').value.trim();
+  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value;
+  state.lamps = { on: $('lampsOn').checked, diameter: Math.min(1000, Math.max(100, +$('lampDia').value || 300)) };
+  state.googleKey = $('googleKey').value.trim();
   const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];
   saveState(state); updateTag(); updateCoordBar();
   if (last) runAnalysis(last.lat, last.lon);
@@ -469,7 +502,7 @@ $('earth3d').onclick = () => $('googleEarth').onclick();
 $('googleEarth').onclick = () => {
   if (!last) return;
   // vue 3D Google Earth centrée sur le point : ~400 m de distance, inclinée à 45°
-  window.open(`https://earth.google.com/web/@${last.lat.toFixed(6)},${last.lon.toFixed(6)},0a,400d,35y,0h,45t,0r`, '_blank', 'noopener');
+  window.open(`https://earth.google.com/web/search/${last.lat.toFixed(6)},+${last.lon.toFixed(6)}`, '_blank', 'noopener');
 };
 
 /* ---------------- Partage d'une DZ (lien + résumé texte) ---------------- */
@@ -658,4 +691,260 @@ function showSearchList() {
   // cadrage : tout le rayon visible au-dessus du panneau (téléphone) ou à gauche (tablette)
   const wide = window.innerWidth >= 900, sh = $('sheet');
   map.fitBounds(L.latLng(search.lat, search.lon).toBounds(radius * 2.1), { paddingTopLeft: [0, 110], paddingBottomRight: wide ? [sh.offsetWidth + 20, 0] : [0, sh.offsetHeight], animate: false });
+}
+
+/* ---------------- Infiltration masquée et intervisibilité (option, calcul à la demande) ---------------- */
+const infLayer = L.layerGroup().addTo(map);
+let infil = null; // { lat, lon, radius, half, grid, lines, vis, field, routes, H, obsLL, startLL, layerOn, want, sel }
+let infObsLL = null; // observateur placé (gardé d'une DZ à l'autre)
+let infStartLL = null;
+const ROUTE_COLORS = ['#3b8eea', '#b05cff', '#00c2a8'];
+const infPrefs = () => ({ eyeH: 2, onGround: false, H: 20, radius: 2000, obs: 'dz', start: 'auto', ...(state.infil || {}) });
+const fmtAz = (a) => String(Math.round(((a % 360) + 360) % 360)).padStart(3, '0');
+
+function infCenter() {
+  if (last) return { lat: last.lat, lon: last.lon, label: 'la DZ' + (lastLabel ? ` (${lastLabel.slice(0, 40)})` : '') };
+  const c = map.getCenter(); return { lat: c.lat, lon: c.lng, label: 'le centre de la carte (pas de DZ choisie)' };
+}
+function openInfilDlg() {
+  const p = infPrefs(), c = infCenter();
+  $('infilCenter').textContent = `Centré sur ${c.label}.`;
+  const keep = $('infObs').querySelector('option[value=keep]'); keep.disabled = !infObsLL; keep.hidden = !infObsLL;
+  $('infObs').value = p.obs === 'keep' && !infObsLL ? 'dz' : p.obs;
+  $('infEye').value = p.eyeH; $('infGround').checked = !!p.onGround; $('infH').value = p.H; $('infR').value = p.radius; $('infStart').value = p.start;
+  $('infilDlg').showModal();
+}
+$('infilBtn').onclick = openInfilDlg;
+$('visBtn').onclick = () => { if (infil) { infil.layerOn = !infil.layerOn; drawInfil(); if (infil.layerOn || infil.routes) showInfilPanel(); return; } openInfilDlg(); };
+$('infilDlg').addEventListener('close', async () => {
+  const want = $('infilDlg').returnValue; if (want !== 'route' && want !== 'layer') return;
+  const num = (id, d, lo, hi) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+  const p = { eyeH: num('infEye', 2, 0, 100), onGround: $('infGround').checked, H: Math.round(num('infH', 20, 0, 500)), radius: Math.round(num('infR', 2000, 300, 4000)), obs: $('infObs').value, start: $('infStart').value };
+  state.infil = p; saveState(state);
+  const c = infCenter();
+  if (p.obs === 'dz') infObsLL = { lat: c.lat, lng: c.lon };
+  if (p.obs === 'pick') { const ll = await pickPoint('Touchez la position de l\'observateur'); if (!ll) return; infObsLL = ll; }
+  if (want === 'route' && p.start === 'pick') { const ll = await pickPoint('Touchez le point de départ de l\'itinéraire'); if (!ll) return; infStartLL = ll; }
+  else if (want === 'route') infStartLL = null;
+  runInfil(c.lat, c.lon, p, want);
+});
+
+/** Attend que l'utilisateur touche la carte. Renvoie le point, ou null si annulé. */
+function pickPoint(msg) {
+  return new Promise((resolve) => {
+    $('pickTxt').textContent = msg; $('pickBar').hidden = false; $('sheet').classList.add('collapsed');
+    const done = (ll) => { pickMode = null; $('pickBar').hidden = true; resolve(ll); };
+    pickMode = (ll) => done(ll);
+    $('pickCancel').onclick = () => done(null);
+  });
+}
+
+function clearInfil() {
+  infil = null; infLayer.clearLayers(); $('visBtn').classList.remove('on');
+}
+/**
+ * Appui de l'observateur mesuré finement (LiDAR 50 cm sur 6 m × 6 m) : point haut à moins de 1,5 m
+ * (toit, muret) ou sol. null si indisponible (la grille d'étude, plus grossière, sert alors).
+ */
+async function obsSupport(ll, onGround) {
+  if (DEMO) return null;
+  try {
+    const g = await loadGrid(ll.lat, ll.lng, 3, 0.5);
+    let top = -Infinity, gr = Infinity;
+    for (let i = 0; i < g.n; i++) for (let j = 0; j < g.n; j++) {
+      const x = -g.half + (j + 0.5) * g.res, y = g.half - (i + 0.5) * g.res; if (x * x + y * y > 1.5 * 1.5) continue;
+      const t = g.mnt[i * g.n + j], h = g.mnh ? g.mnh[i * g.n + j] || 0 : 0;
+      if (Number.isFinite(t)) { gr = Math.min(gr, t); top = Math.max(top, t + h); }
+    }
+    if (!Number.isFinite(gr)) return null;
+    return { z: onGround ? gr : top, above: onGround ? 0 : top - gr };
+  } catch { return null; }
+}
+const toLocal = (lat, lon, ll) => { const [x0, y0] = toL93(lat, lon), [x, y] = toL93(ll.lat, ll.lng); return [x - x0, y - y0]; };
+
+let infId = 0;
+async function runInfil(lat, lon, p, want) {
+  const id = ++infId;
+  const half = p.radius + 30, res = Math.max(2, Math.ceil(2 * half / 1000 * 2) / 2); // 1000 × 1000 cellules au plus
+  if (!DEMO && !inMetropole(lat, lon)) return toast('Seule la France métropolitaine est couverte (données IGN).');
+  const [ox, oy] = toLocal(lat, lon, infObsLL);
+  if (Math.abs(ox) > half - res || Math.abs(oy) > half - res) return toast('Observateur hors de la zone d\'étude : augmentez le rayon ou rapprochez-le.');
+  try {
+    let grid, lines;
+    const reuse = infil && infil.lat === lat && infil.lon === lon && infil.half === half && infil.grid.res === res;
+    if (reuse) ({ grid, lines } = infil);
+    else {
+      busy(`Relief sur ${fmtDist(2 * half)} (maille ${res} m)…`);
+      if (DEMO) { const demo = await import('./demo.js'); const d = demo.demoData(half, res); grid = d.grid; lines = d.linesInfo.lines; }
+      else {
+        const pLines = loadLines(lat, lon, half).catch(() => ({ lines: [] }));
+        grid = await loadGrid(lat, lon, half, res);
+        busy('Lignes électriques…'); lines = (await pLines).lines;
+      }
+    }
+    if (id !== infId) return;
+    busy('Calcul de l\'intervisibilité…'); await new Promise((r) => setTimeout(r, 30));
+    const mod = await import('./infil.js');
+    if (!grid.mns) grid.mns = mod.surfaceOf(grid);
+    busy('Hauteur de l\'observateur…');
+    const support = await obsSupport(infObsLL, p.onGround);
+    const vis = mod.viewshed(grid, ox, oy, p.eyeH, !p.onGround, support && support.z);
+    if (vis) vis.support = support;
+    if (!vis) { busy(false); return toast('Observateur hors du relief disponible.'); }
+    infil = { lat, lon, radius: p.radius, half, grid, lines, vis, obs: [ox, oy], p, H: p.H, routes: null, layerOn: want === 'layer' || !!(infil && infil.layerOn), want, sel: null, mod };
+    if (want === 'route') { busy('Recherche des cheminements masqués…'); await new Promise((r) => setTimeout(r, 30)); computeRoutes(); }
+    busy(false);
+    drawInfil(); showInfilPanel();
+    const b = L.latLng(lat, lon).toBounds(p.radius * 2.1);
+    const wide = window.innerWidth >= 900, sh = $('sheet');
+    map.fitBounds(b, { paddingTopLeft: [0, 110], paddingBottomRight: wide ? [sh.offsetWidth + 20, 0] : [0, sh.offsetHeight], animate: false });
+  } catch (e) {
+    if (id !== infId) return;
+    busy(false); toast('Calcul impossible : ' + (e.message || e));
+  }
+}
+
+function computeRoutes() {
+  const f = infil, m = f.mod, g = f.grid;
+  if (!f.mask) f.mask = m.lineMask(g, f.lines);
+  const field = m.costField(g, f.vis.hide, f.H, [0, 0], { maxR: f.radius, mask: f.mask });
+  let routes;
+  if (infStartLL) {
+    const [sx, sy] = toLocal(f.lat, f.lon, infStartLL);
+    if (Math.hypot(sx, sy) > f.radius) { toast('Départ hors du rayon d\'étude : directions automatiques à la place.'); infStartLL = null; }
+    else {
+      const k = Math.floor((g.half - sy) / g.res) * g.n + Math.floor((sx + g.half) / g.res);
+      const r = m.tracePath(g, field, f.vis.hide, k); routes = r ? [{ ...r, fromAz: Math.atan2(sx, sy) * 180 / Math.PI }] : [];
+    }
+  }
+  if (!routes) routes = m.autoRoutes(g, field, f.vis.hide, f.radius - 2 * g.res, 3);
+  for (const r of routes) r.crossings = m.lineCrossings(r.pts, f.lines);
+  f.routes = routes; f.sel = null;
+}
+
+/** Calque : rouge = vu par l'observateur à la hauteur de vol. Reprojeté en lat/lon (pas de décalage avec la carte). */
+function visOverlay(f) {
+  const g = f.grid, [cx, cy] = toL93(f.lat, f.lon);
+  const corners = [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => fromL93(cx + a * g.half, cy + b * g.half));
+  const S = Math.min(...corners.map((c) => c[0])), N = Math.max(...corners.map((c) => c[0])), W = Math.min(...corners.map((c) => c[1])), E = Math.max(...corners.map((c) => c[1]));
+  // transformation affine lat/lon -> Lambert-93 (exacte à quelques cm sur quelques km)
+  const p0 = toL93(S, W), pE = toL93(S, E), pN = toL93(N, W);
+  const size = Math.min(1000, g.n), cv = document.createElement('canvas'); cv.width = cv.height = size;
+  const ctx = cv.getContext('2d'), img = ctx.createImageData(size, size), px = img.data, hide = f.vis.hide, H = f.H;
+  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
+    const u = (c + 0.5) / size, v = 1 - (r + 0.5) / size;
+    const X = p0[0] + u * (pE[0] - p0[0]) + v * (pN[0] - p0[0]) - cx, Y = p0[1] + u * (pE[1] - p0[1]) + v * (pN[1] - p0[1]) - cy;
+    if (X * X + Y * Y > f.radius * f.radius) continue;
+    const j = Math.floor((X + g.half) / g.res), i = Math.floor((g.half - Y) / g.res);
+    if (i < 0 || j < 0 || i >= g.n || j >= g.n) continue;
+    const o = (r * size + c) * 4;
+    if (hide[i * g.n + j] < H) { px[o] = 229; px[o + 1] = 40; px[o + 2] = 50; px[o + 3] = 120; }
+  }
+  ctx.putImageData(img, 0, 0);
+  return L.imageOverlay(cv.toDataURL(), [[S, W], [N, E]], { interactive: false, opacity: 1 });
+}
+
+function drawInfil() {
+  infLayer.clearLayers(); const f = infil; if (!f) return;
+  $('visBtn').classList.toggle('on', !!f.layerOn);
+  const ll = localToLL(f.lat, f.lon);
+  L.circle([f.lat, f.lon], { radius: f.radius, color: '#5a5f9a', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(infLayer);
+  if (f.layerOn) visOverlay(f).addTo(infLayer);
+  for (const l of f.lines) L.polyline(l.pts.map(([x, y]) => ll(x, y)), { color: LINE_COLORS[l.kind] || '#ffd400', weight: 3, opacity: 0.9 }).bindTooltip(`Ligne ${l.kind} (${l.src})`).addTo(infLayer);
+  (f.routes || []).forEach((r, k) => {
+    if (f.sel != null && f.sel !== k) return;
+    const col = ROUTE_COLORS[k % 3];
+    L.polyline(r.pts.map(([x, y]) => ll(x, y)), { color: '#000', weight: 9, opacity: 0.55, interactive: false }).addTo(infLayer);
+    for (const run of r.runs) {
+      L.polyline(run.pts.map(([x, y]) => ll(x, y)), run.seen ? { color: '#e5484d', weight: 6, dashArray: '10 6' } : { color: col, weight: 6 })
+        .bindTooltip(run.seen ? 'Vu par l\'observateur' : 'Masqué').addTo(infLayer);
+    }
+    L.marker(ll(...r.start), { icon: L.divIcon({ className: '', html: `<div class="dz-num" style="background:${col};color:#fff">${k + 1}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) })
+      .on('click', () => selectRoute(k)).addTo(infLayer);
+    const firstSeen = r.runs.find((x) => x.seen);
+    if (firstSeen && r.revealAt > 0) L.tooltip({ permanent: true, direction: 'right', className: 'inf-tag', offset: [8, 0] }).setLatLng(ll(...firstSeen.pts[0])).setContent(`👁 vu à ${fmtDist(r.revealAt)}`).addTo(infLayer);
+    for (const c of r.crossings) L.marker(ll(c.x, c.y), { icon: L.divIcon({ className: 'obs-icon', html: '⚡', iconSize: [30, 30], iconAnchor: [15, 15] }) })
+      .bindTooltip(`Ligne ${c.kind} croisée à ${fmtDist(c.toDz)} de la DZ (hauteur du câble inconnue)`).addTo(infLayer);
+  });
+  if (infStartLL && f.routes) L.circleMarker(infStartLL, { radius: 6, color: '#000', weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(infLayer);
+  // observateur : déplaçable au doigt, recalcul immédiat (sans téléchargement)
+  const om = L.marker(ll(...f.obs), { draggable: true, icon: L.divIcon({ className: 'obs-icon', html: '👁', iconSize: [30, 30], iconAnchor: [15, 15] }) })
+    .bindTooltip('Observateur (glissez pour le déplacer)').addTo(infLayer);
+  om.on('dragend', () => moveObserver(om.getLatLng()));
+}
+
+async function moveObserver(llNew) {
+  const f = infil; if (!f) return;
+  infObsLL = llNew;
+  const [ox, oy] = toLocal(f.lat, f.lon, llNew);
+  if (Math.abs(ox) > f.half - f.grid.res || Math.abs(oy) > f.half - f.grid.res) { toast('Observateur hors de la zone d\'étude.'); drawInfil(); return; }
+  busy('Calcul de l\'intervisibilité…'); await new Promise((r) => setTimeout(r, 30));
+  const support = await obsSupport(llNew, f.p.onGround);
+  const vis = f.mod.viewshed(f.grid, ox, oy, f.p.eyeH, !f.p.onGround, support && support.z);
+  if (vis) { vis.support = support; f.vis = vis; f.obs = [ox, oy]; if (f.routes) computeRoutes(); }
+  busy(false); drawInfil(); showInfilPanel();
+}
+function selectRoute(k) { if (!infil) return; infil.sel = infil.sel === k ? null : k; drawInfil(); showInfilPanel(); }
+
+function showInfilPanel() {
+  const f = infil; if (!f) return;
+  const g = f.grid, R2 = f.radius * f.radius;
+  let seen = 0, tot = 0;
+  for (let k = 0; k < g.n * g.n; k++) { const x = -g.half + ((k % g.n) + 0.5) * g.res, y = g.half - (Math.floor(k / g.n) + 0.5) * g.res; if (x * x + y * y > R2) continue; tot++; if (f.vis.hide[k] < f.H) seen++; }
+  $('sheet').hidden = false; $('sheet').classList.remove('collapsed'); document.body.classList.add('sheet-open'); $('sheetBtns').hidden = true;
+  $('verdict').className = 'infil'; $('verdict').textContent = f.routes ? 'INFILTRATION' : 'INTERVISIBILITÉ';
+  const od = Math.hypot(...f.obs);
+  const sup = f.vis.support, perch = sup && sup.above > 0.5 ? ` perché à ${sup.above.toFixed(1)} m` : '';
+  $('coordTxt').textContent = `observateur${perch} ${od < 5 ? 'sur la DZ' : `à ${fmtDist(od)} au ${fmtAz(Math.atan2(f.obs[0], f.obs[1]) * 180 / Math.PI)}°`} · vol ${f.H} m/LiDAR`;
+  let html = `<div class="infRow">Hauteur de vol <input type="number" id="infHq" min="0" max="500" step="1" value="${f.H}" inputmode="numeric"/> m au-dessus du LiDAR <button type="button" id="infHgo">Recalculer</button></div>`;
+  html += `<label class="fmtchk"><input type="checkbox" id="infLayerOn" ${f.layerOn ? 'checked' : ''}/> Calque d'intervisibilité (rouge = vu à ${f.H} m) · ${Math.round(100 * seen / Math.max(1, tot))} % du rayon vu</label>`;
+  html += '<div class="infBtns">'
+    + '<button type="button" id="inf3d" class="primary">🛩 Vue 3D</button>'
+    + '<button type="button" id="infObsMove">👁 Placer l\'observateur</button>'
+    + `<button type="button" id="infStartPick">📍 ${f.routes ? 'Autre départ' : 'Itinéraire depuis un point'}</button>`
+    + `<button type="button" id="infAuto">🧭 ${f.routes ? 'Directions auto' : 'Itinéraires auto'}</button>`
+    + (last ? '<button type="button" id="infBack">← Retour à la DZ</button>' : '')
+    + '<button type="button" id="infClear">✕ Effacer</button></div>';
+  if (f.routes) {
+    if (!f.routes.length) html += '<p class="bad">Aucun cheminement trouvé.</p>';
+    html += '<ul id="infList">' + f.routes.map((r, k) => {
+      const bits = [`depuis le ${fmtAz(r.fromAz)}° (${azName(r.fromAz)})`, fmtDist(r.length)];
+      bits.push(r.exposed < 1 ? '<span class="ok">jamais vu</span>' : `vu sur ${fmtDist(r.exposed)}`);
+      if (r.revealAt > 0) bits.push(`<b>dévoilé à ${fmtDist(r.revealAt)} de la DZ</b>` + (r.finalExposed < r.revealAt - 20 ? ` (puis à découvert sur les ${fmtDist(r.finalExposed)} finaux)` : ''));
+      bits.push(`arrivée cap ${fmtAz(r.arrival)}°`);
+      const cr = r.crossings.length ? `<br><span class="warn">⚡ ${r.crossings.length} ligne${r.crossings.length > 1 ? 's' : ''} croisée${r.crossings.length > 1 ? 's' : ''} : ${r.crossings.map((c) => `${c.kind} à ${fmtDist(c.toDz)}`).join(', ')} de la DZ</span>` : '<br><span class="small">aucune ligne connue croisée</span>';
+      return `<li data-k="${k}" class="${f.sel === k ? 'sel' : ''}"><span class="num" style="background:${ROUTE_COLORS[k % 3]}">${k + 1}</span><span class="nm">${bits.join(' · ')}${cr}</span></li>`;
+    }).join('') + '</ul>';
+  }
+  html += `<p class="small">Rouge pointillé = vu par l'observateur (yeux à ${f.p.eyeH} m au-dessus de ${f.p.onGround ? 'son sol' : 'son appui'}). Masques : relief, bâtiments et arbres du LiDAR (feuillage compté opaque), maille ${g.res} m, ${esc(g.source || '')}. Les câbles ne sont pas dans le LiDAR : vérifiez les lignes ⚡. Aide à la préparation, reconnaissance obligatoire.</p>`;
+  $('details').innerHTML = html;
+  const reH = async () => {
+    const v = Math.round(parseFloat($('infHq').value)); if (!Number.isFinite(v)) return;
+    f.H = Math.min(500, Math.max(0, v)); state.infil = { ...infPrefs(), H: f.H }; saveState(state);
+    if (f.routes) { busy('Recherche des cheminements masqués…'); await new Promise((r) => setTimeout(r, 30)); computeRoutes(); busy(false); }
+    drawInfil(); showInfilPanel();
+  };
+  $('infHgo').onclick = reH; $('infHq').onchange = reH;
+  $('infLayerOn').onchange = () => { f.layerOn = $('infLayerOn').checked; drawInfil(); };
+  for (const li of $('details').querySelectorAll('#infList li')) li.onclick = () => selectRoute(+li.dataset.k);
+  $('inf3d').onclick = openInfil3d;
+  $('infObsMove').onclick = async () => { const ll = await pickPoint('Touchez la nouvelle position de l\'observateur'); $('sheet').classList.remove('collapsed'); if (ll) moveObserver(ll); };
+  $('infStartPick').onclick = async () => {
+    const ll = await pickPoint('Touchez le point de départ de l\'itinéraire'); $('sheet').classList.remove('collapsed'); if (!ll) return;
+    infStartLL = ll; busy('Recherche du cheminement masqué…'); await new Promise((r) => setTimeout(r, 30)); computeRoutes(); busy(false); drawInfil(); showInfilPanel();
+  };
+  $('infAuto').onclick = async () => { infStartLL = null; busy('Recherche des cheminements masqués…'); await new Promise((r) => setTimeout(r, 30)); computeRoutes(); busy(false); drawInfil(); showInfilPanel(); };
+  if ($('infBack')) $('infBack').onclick = () => { draw(last); showSheet(last); };
+  $('infClear').onclick = () => { clearInfil(); if (last) { draw(last); showSheet(last); } else { $('sheet').hidden = true; $('sheetBtns').hidden = false; document.body.classList.remove('sheet-open'); } };
+}
+
+async function openInfil3d() {
+  const f = infil; if (!f) return;
+  $('view3d').hidden = false; busy('Préparation 3D…');
+  try {
+    const mod = await import('./infil3d.js');
+    try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
+    view3d = mod.createInfilView($('v3dCanvas'), $('v3dLegend'), f, DEMO, state.coordFormats, last ? last.settings.diameter / 2 : 25);
+  } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
+  busy(false);
 }

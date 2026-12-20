@@ -46,3 +46,31 @@ export function findEdicules(g, plane, ring) {
   }
   return out.sort((p, q) => Math.hypot(p.x, p.y) - Math.hypot(q.x, q.y)).slice(0, 6);
 }
+
+/**
+ * Mâts isolés repérés au LiDAR (lampadaires, poteaux) : petit objet de 3,5 à 15 m de haut, très fin
+ * (≤ 3 m² au-dessus de 2 m), entouré de sol bas. Indice à confirmer : arbres jeunes ou panneaux possibles.
+ */
+export function findPoles(g, maxR) {
+  if (!g.mnh) return [];
+  const { n, res, half, mnh } = g, out = [];
+  const r1 = Math.max(1, Math.round(1.5 / res)), r2 = Math.max(2, Math.round(3 / res));
+  const lim = maxR ?? half;
+  for (let i = r2; i < n - r2; i++) for (let j = r2; j < n - r2; j++) {
+    const h = mnh[i * n + j];
+    if (!(h >= 3.5 && h <= 15)) continue;
+    const x = -half + (j + 0.5) * res, y = half - (i + 0.5) * res;
+    if (Math.hypot(x, y) > lim) continue;
+    let isMax = true, tall = 0, ring = 0, ringLow = 0;
+    for (let di = -r2; di <= r2 && isMax; di++) for (let dj = -r2; dj <= r2; dj++) {
+      const v = mnh[(i + di) * n + j + dj], d = Math.max(Math.abs(di), Math.abs(dj));
+      if (!(v >= 0)) continue;
+      if (d <= r1) { if (v > h || (v === h && (di < 0 || (di === 0 && dj < 0)))) { isMax = false; break; } if (v > 2) tall++; }
+      else { ring++; if (v < 1.5) ringLow++; }
+    }
+    if (!isMax) continue;
+    if (tall * res * res > 3 || ringLow < ring * 0.85) continue;
+    out.push({ x, y, h: Math.round(h * 10) / 10, known: true, lidar: true });
+  }
+  return out;
+}
