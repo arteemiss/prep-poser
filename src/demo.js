@@ -13,5 +13,6 @@ export function demoData(half, res = 1, roof = false) {
   }
   const lines = [{ pts: [[-half, -60], [half, -45]], kind: 'HTA', src: 'démo' }];
   const wind = { fromDeg: 300, speedKt: 12, levels: [{ h: 10, dir: 290, speed: 9 }, { h: 100, dir: 305, speed: 16 }] };
-  return { grid: { n, res, half, mnt, mnh, source: 'démo (fictif)' }, linesInfo: { lines, failed: 0, total: 1 }, wind };
+  const lamps = [[-60, -35], [-30, -38], [0, -41], [30, -44], [60, -47], [-20, 10]].map(([x, y], k) => ({ x, y, h: k === 5 ? 10 : 8, known: k === 5 }));
+  return { grid: { n, res, half, mnt, mnh, source: 'démo (fictif)' }, linesInfo: { lines, failed: 0, total: 1 }, wind, lamps };
 }

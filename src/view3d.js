@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { orthoUrl } from './data.js';
 import { cellXY } from './analysis.js';
-import { addLines, attachMeasure, label } from './tools3d.js';
+import { addLines, addLamps, attachMeasure, label } from './tools3d.js';
 
 const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
 
@@ -107,6 +107,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
 
   // --- lignes électriques (hauteur supposée) ---
   const lines3d = addLines(scene, d, g.half, ground, pickables);
+  const lamps3d = d.lamps ? addLamps(scene, d.lamps.list, g.half, ground, pickables) : 0;
 
   // --- vent : flèche au-dessus de la zone ---
   if (d.wind) {
@@ -130,6 +131,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     + '<div><i style="background:#e5484d"></i>Obstacle dans la zone</div>'
     + (lines3d ? '<div><i style="background:#ffd400"></i>Ligne BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>'
       : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
+    + (lamps3d ? `<div><i style="background:#ffe14d"></i>Lampadaires (${lamps3d}, OSM)</div>` : '')
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
   // --- coordonnées en haut + outil de mesure ---

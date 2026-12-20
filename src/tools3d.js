@@ -54,6 +54,22 @@ export function addLines(target, d, half, ground, pickables) {
   return n3d;
 }
 
+/** Lampadaires : mât gris + tête jaune, à leur hauteur (connue ou 8 m supposés). */
+export function addLamps(target, lamps, half, ground, pickables) {
+  let n = 0;
+  for (const l of lamps || []) {
+    if (Math.abs(l.x) >= half || Math.abs(l.y) >= half) continue;
+    const gz = ground(l.x, l.y);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, l.h, 6), new THREE.MeshLambertMaterial({ color: 0x555555 }));
+    mast.position.set(l.x, gz + l.h / 2, -l.y);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.6, 10, 6), new THREE.MeshBasicMaterial({ color: 0xffe14d }));
+    head.position.set(l.x, gz + l.h, -l.y);
+    mast.userData.lamp = l; head.userData.lamp = l;
+    target.add(mast, head); pickables.push(mast, head); n++;
+  }
+  return n;
+}
+
 /**
  * Coordonnées de la DZ en haut + toucher un point (coordonnées, hauteur au-dessus du sol, distance à la DZ)
  * + bouton « Mesurer » (1er point = départ, les suivants mesurés depuis le précédent).
@@ -93,6 +109,8 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
     let html = `<span class="small">${coordsAt(x, y).join(' · ')}</span><br>Hauteur au-dessus du sol : <b>${aboveGround.toFixed(1)} m</b> · DZ : ${Math.round(horiz)} m (${fromEdge > 0 ? Math.round(fromEdge) + ' m du bord' : 'dans la zone'}), az. ${az(Math.atan2(x, y) * 180 / Math.PI)}°`;
     const ln = hit.object?.userData?.line;
     if (ln) html += `<br>Ligne ${ln.kind} (${ln.src}), hauteur supposée`;
+    const lp = hit.object?.userData?.lamp;
+    if (lp) html += `<br>Lampadaire (OSM), hauteur ${lp.known ? lp.h + ' m' : '≈ 8 m supposée'}`;
     if (measuring) {
       if (!lastPt) { html = '<b>Départ</b> · ' + html; measures.add(label('Départ', p.clone().add(new THREE.Vector3(0, 6, 0)), 0x3fd07a)); }
       else {

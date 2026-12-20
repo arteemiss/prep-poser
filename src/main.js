@@ -2,7 +2,7 @@ import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
 import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName, COORD_FORMATS, fmtCoords } from './geo.js';
-import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater } from './data.js';
+import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater, loadLamps } from './data.js';
 import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
 import { decodeRoof } from './roof.js';
@@ -11,6 +11,7 @@ import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSetting
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has('demo');
 let state = loadState();
+if (!state.lamps) state.lamps = { on: false, diameter: 300 }; // option lampadaires, désactivée par défaut
 if (!Array.isArray(state.coordFormats) || !state.coordFormats.length) state.coordFormats = ['dm'];
 const coords = (la, lo) => fmtCoords(la, lo, state.coordFormats);
 let last = null;
@@ -141,20 +142,23 @@ async function runAnalysis(lat, lon) {
   drawPending(lat, lon, s);
   busy('Téléchargement du relief…');
   try {
-    let grid, linesInfo, wind;
+    let grid, linesInfo, wind, lamps = null;
+    const lampR = state.lamps.diameter / 2;
     if (DEMO) {
       const demo = await import('./demo.js');
-      ({ grid, linesInfo, wind } = demo.demoData(half, gridRes, /demo=toit/.test(location.search)));
+      let dl; ({ grid, linesInfo, wind, lamps: dl } = demo.demoData(half, gridRes, /demo=toit/.test(location.search)));
+      if (state.lamps.on) lamps = { ok: true, radius: lampR, list: dl.filter((l) => Math.hypot(l.x, l.y) <= lampR) };
     } else {
+      const pLamps = state.lamps.on ? loadLamps(lat, lon, lampR).then((list) => ({ ok: true, radius: lampR, list }), () => ({ ok: false, radius: lampR, list: [] })) : null;
       const pWind = loadWind(lat, lon).catch(() => null);
       const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 3, total: 3 }));
       grid = await loadGrid(lat, lon, half, gridRes);
       busy('Lignes électriques et vent…');
-      [linesInfo, wind] = await Promise.all([pLines, pWind]);
+      [linesInfo, wind, lamps] = await Promise.all([pLines, pWind, pLamps]);
     }
     if (id !== runId) return;
     const result = analyse(grid, s, linesInfo.lines, wind);
-    last = { lat, lon, grid, lines: linesInfo.lines, linesInfo, wind, result, settings: s, half };
+    last = { lat, lon, grid, lines: linesInfo.lines, linesInfo, wind, lamps, result, settings: s, half };
     busy(false);
     if (!result.ok) { toast(result.error); return; }
     draw(last); showSheet(last); updateCoordBar();
@@ -211,6 +215,11 @@ function draw(d) {
     L.polyline([from, to], { color: '#fff', weight: 3, dashArray: '10 6' }).addTo(overlay)
       .bindTooltip(`Axe conseillé : cap ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°`);
   }
+  // lampadaires (option)
+  if (d.lamps) for (const l of d.lamps.list) {
+    L.circleMarker(ll(l.x, l.y), { radius: 4, color: '#000', weight: 1, fillColor: '#ffe14d', fillOpacity: 1 })
+      .bindTooltip(`Lampadaire ${l.known ? l.h + ' m' : '≈ 8 m (supposé)'}`).addTo(overlay);
+  }
   // vent
   if (d.wind) {
     const off = r.R + 45; L.marker(ll(-off * 0.7, off * 0.7), { icon: windIcon(d.wind.fromDeg, d.wind.speedKt), interactive: false }).addTo(overlay);
@@ -250,6 +259,13 @@ function showSheet(d) {
   }
   rows.push(['Diamètre dégagé autour du point', `${r.freeDiameter >= r.R * 6 - 1 ? '> ' : '≈ '}${Math.round(r.freeDiameter)} m`]);
   rows.push(['Lignes trouvées (Ø ' + fmtDist(s.mapDiameter) + ')', String(d.lines.length)]);
+  if (d.lamps) {
+    const ls = d.lamps.list, near = ls.length ? Math.min(...ls.map((l) => Math.hypot(l.x, l.y))) : Infinity;
+    const inZone = ls.filter((l) => Math.hypot(l.x, l.y) <= r.R);
+    rows.push(['Lampadaires (Ø ' + fmtDist(d.lamps.radius * 2) + ', OSM)', !d.lamps.ok ? '<span class="warn">source injoignable</span>'
+      : ls.length ? `${ls.length} · le plus proche <span class="${inZone.length ? 'bad' : near < r.R + 15 ? 'warn' : 'ok'}">${Math.round(near)} m</span>` : '<span class="small">aucun connu (couverture OSM partielle)</span>']);
+    if (inZone.length && !r.warnings.some((w) => w.startsWith('Lampadaire'))) r.warnings.push(`Lampadaire dans la zone (${inZone.length}, hauteur ${inZone[0].known ? inZone[0].h + ' m' : '≈ 8 m supposée'}) : à vérifier`);
+  }
   const clear = r.sectors.filter((x) => x.clear).map((x) => azName(x.az));
   rows.push(['Couloirs dégagés', clear.length ? (clear.length === 16 ? 'tous' : clear.join(' ')) : '<span class="bad">aucun</span>']);
   if (r.bestAxis) rows.push(['Axe conseillé', `cap ${String(Math.round(r.bestAxis.heading)).padStart(3, '0')}°` + (r.bestAxis.both ? '' : ' <span class="warn">(un seul côté)</span>')]);
@@ -314,7 +330,7 @@ $('saveDz').onclick = async () => {
     await saveDZ({ id: Date.now().toString(36), name: name.trim(), lat: last.lat, lon: last.lon, savedAt: Date.now(),
       verdict: last.result.verdict, profile: state.current, settings: last.settings,
       grid: { n: g.n, res: g.res, half: g.half, mnt: g.mnt, mnh: g.mnh, source: g.source },
-      linesInfo: last.linesInfo, wind: last.wind, photo, demo: DEMO });
+      linesInfo: last.linesInfo, wind: last.wind, lamps: last.lamps || null, photo, demo: DEMO });
     toast('DZ enregistrée sur cet appareil (★ en haut pour la retrouver).');
   } catch (e) { toast('Enregistrement impossible : ' + e.message); }
   busy(false);
@@ -341,7 +357,7 @@ async function openSaved(id) {
   ++runId; // annule une analyse en cours
   const g = { ...z.grid }; const s = z.settings;
   const result = analyse(g, s, z.linesInfo.lines, z.wind);
-  last = { lat: z.lat, lon: z.lon, grid: g, lines: z.linesInfo.lines, linesInfo: z.linesInfo, wind: z.wind, result, settings: s, half: g.half,
+  last = { lat: z.lat, lon: z.lon, grid: g, lines: z.linesInfo.lines, linesInfo: z.linesInfo, wind: z.wind, lamps: z.lamps || null, result, settings: s, half: g.half,
     saved: z, photoUrl: z.photo ? URL.createObjectURL(z.photo) : null };
   lastLabel = z.name;
   map.setView([z.lat, z.lon], 17);
@@ -413,6 +429,7 @@ function fillSettings() {
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/> ${f.label}</label>`).join('');
   $('corrOn').checked = !!s.requireCorridor;
+  $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
   $('googleKey').value = state.googleKey || '';
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
   $('delProfile').disabled = Object.keys(state.profiles).length < 2;
@@ -441,7 +458,9 @@ $('delProfile').onclick = () => {
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
-  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; state.googleKey = $('googleKey').value.trim();
+  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value;
+  state.lamps = { on: $('lampsOn').checked, diameter: Math.min(1000, Math.max(100, +$('lampDia').value || 300)) };
+  state.googleKey = $('googleKey').value.trim();
   const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];
   saveState(state); updateTag(); updateCoordBar();
   if (last) runAnalysis(last.lat, last.lon);

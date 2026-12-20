@@ -148,6 +148,26 @@ async function overpass(lat, lon, radius) {
       return { pts: e.geometry.map((p) => loc([p.lon, p.lat])), kind, src: 'OSM' };
     });
 }
+/**
+ * Lampadaires (option) : OpenStreetMap highway=street_lamp autour du point. Pas de base nationale :
+ * bien rempli dans certaines villes, rare à la campagne. Hauteur = étiquette « height » si présente, sinon 8 m supposés.
+ */
+export async function loadLamps(lat, lon, radius) {
+  const q = `[out:json][timeout:10];node(around:${Math.round(radius)},${lat},${lon})[highway=street_lamp];out;`;
+  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  let j, err;
+  for (const host of hosts) {
+    try { j = await (await fetchT(host, 12000, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).json(); break; }
+    catch (e) { err = e; }
+  }
+  if (!j) throw err || new Error('OSM injoignable');
+  const loc = localizer(lat, lon);
+  return (j.elements || []).filter((e) => e.type === 'node').map((e) => {
+    const h = parseFloat(String(e.tags?.height || '').replace(',', '.'));
+    const [x, y] = loc([e.lon, e.lat]);
+    return { x, y, h: h > 1 && h < 40 ? h : 8, known: h > 1 && h < 40 };
+  });
+}
 /** Toutes les lignes aériennes connues dans le rayon. Chaque source peut échouer sans bloquer. */
 export async function loadLines(lat, lon, radius) {
   // RTE (ODRE) et OpenStreetMap ne répondent pas depuis la tablette (15/12) : retirés pour ne pas ralentir.

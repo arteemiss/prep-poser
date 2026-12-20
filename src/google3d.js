@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { TilesRenderer } from '3d-tiles-renderer';
-import { addLines, attachMeasure, label } from './tools3d.js';
+import { addLines, addLamps, attachMeasure, label } from './tools3d.js';
 import { CesiumIonAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
 
 const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
@@ -74,7 +74,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
   };
   const linesGroup = new THREE.Group(); scene.add(linesGroup);
   const linePicks = [];
-  if (g.half && d.lines) { const o = off; off = 0; addLines(linesGroup, d, g.half, ground, linePicks); off = o; }
+  if (g.half && d.lines) { const o = off; off = 0; addLines(linesGroup, d, g.half, ground, linePicks); if (d.lamps) addLamps(linesGroup, d.lamps.list, g.half, ground, linePicks); off = o; }
   attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, formats, showDz: false, stackTop: 'calc(110px + env(safe-area-inset-top))',
     pick: (rc) => rc.intersectObjects([tiles.group, linesGroup], true)[0] });
   const ray = new THREE.Raycaster(); let placed = false, lastTry = 0, t0 = -1;
