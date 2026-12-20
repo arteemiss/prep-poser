@@ -131,7 +131,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     + '<div><i style="background:#e5484d"></i>Obstacle dans la zone</div>'
     + (lines3d ? '<div><i style="background:#ffd400"></i>Ligne BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>'
       : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
-    + (lamps3d ? `<div><i style="background:#ffe14d"></i>Lampadaires (${lamps3d}, OSM)</div>` : '')
+    + (lamps3d ? `<div><i style="background:#ffe14d"></i>Lampadaires / mâts (${lamps3d})</div>` : '')
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
   // --- coordonnées en haut + outil de mesure ---

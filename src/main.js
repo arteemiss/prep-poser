@@ -5,7 +5,7 @@ import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName, COORD_FORMATS, 
 import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater, loadLamps } from './data.js';
 import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
-import { decodeRoof } from './roof.js';
+import { decodeRoof, findPoles } from './roof.js';
 import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -149,7 +149,7 @@ async function runAnalysis(lat, lon) {
       let dl; ({ grid, linesInfo, wind, lamps: dl } = demo.demoData(half, gridRes, /demo=toit/.test(location.search)));
       if (state.lamps.on) lamps = { ok: true, radius: lampR, list: dl.filter((l) => Math.hypot(l.x, l.y) <= lampR) };
     } else {
-      const pLamps = state.lamps.on ? loadLamps(lat, lon, lampR).then((list) => ({ ok: true, radius: lampR, list }), () => ({ ok: false, radius: lampR, list: [] })) : null;
+      const pLamps = state.lamps.on ? loadLamps(lat, lon, lampR).then((list) => ({ ok: true, radius: lampR, list }), (e) => ({ ok: false, err: String(e && e.message || e).slice(0, 60), radius: lampR, list: [] })) : null;
       const pWind = loadWind(lat, lon).catch(() => null);
       const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 3, total: 3 }));
       grid = await loadGrid(lat, lon, half, gridRes);
@@ -157,6 +157,10 @@ async function runAnalysis(lat, lon) {
       [linesInfo, wind, lamps] = await Promise.all([pLines, pWind, pLamps]);
     }
     if (id !== runId) return;
+    if (lamps) { // + mâts repérés au LiDAR (sans réseau), sans doublon avec OSM
+      const poles = findPoles(grid, lampR).filter((p) => !lamps.list.some((l) => Math.hypot(l.x - p.x, l.y - p.y) < 3));
+      lamps = { ...lamps, osm: lamps.list.length, lidar: poles.length, list: lamps.list.concat(poles) };
+    }
     const result = analyse(grid, s, linesInfo.lines, wind);
     last = { lat, lon, grid, lines: linesInfo.lines, linesInfo, wind, lamps, result, settings: s, half };
     busy(false);
@@ -218,7 +222,7 @@ function draw(d) {
   // lampadaires (option)
   if (d.lamps) for (const l of d.lamps.list) {
     L.circleMarker(ll(l.x, l.y), { radius: 4, color: '#000', weight: 1, fillColor: '#ffe14d', fillOpacity: 1 })
-      .bindTooltip(`Lampadaire ${l.known ? l.h + ' m' : '≈ 8 m (supposé)'}`).addTo(overlay);
+      .bindTooltip(`${l.lidar ? 'Mât repéré au LiDAR' : 'Lampadaire (OSM)'} ${l.known ? l.h + ' m' : '≈ 8 m (supposé)'}`).addTo(overlay);
   }
   // vent
   if (d.wind) {
@@ -262,8 +266,8 @@ function showSheet(d) {
   if (d.lamps) {
     const ls = d.lamps.list, near = ls.length ? Math.min(...ls.map((l) => Math.hypot(l.x, l.y))) : Infinity;
     const inZone = ls.filter((l) => Math.hypot(l.x, l.y) <= r.R);
-    rows.push(['Lampadaires (Ø ' + fmtDist(d.lamps.radius * 2) + ', OSM)', !d.lamps.ok ? '<span class="warn">source injoignable</span>'
-      : ls.length ? `${ls.length} · le plus proche <span class="${inZone.length ? 'bad' : near < r.R + 15 ? 'warn' : 'ok'}">${Math.round(near)} m</span>` : '<span class="small">aucun connu (couverture OSM partielle)</span>']);
+    const src = `<br><span class="small">OSM ${d.lamps.ok ? '✓ ' + (d.lamps.osm ?? ls.length) : '✗' + (d.lamps.err ? ' (' + esc(d.lamps.err) + ')' : '')} · LiDAR ${d.lamps.lidar ?? 0} (mâts isolés, à confirmer)</span>`;
+    rows.push(['Lampadaires (Ø ' + fmtDist(d.lamps.radius * 2) + ')', (ls.length ? `${ls.length} · le plus proche <span class="${inZone.length ? 'bad' : near < r.R + 15 ? 'warn' : 'ok'}">${Math.round(near)} m</span>` : '<span class="small">aucun repéré</span>') + src]);
     if (inZone.length && !r.warnings.some((w) => w.startsWith('Lampadaire'))) r.warnings.push(`Lampadaire dans la zone (${inZone.length}, hauteur ${inZone[0].known ? inZone[0].h + ' m' : '≈ 8 m supposée'}) : à vérifier`);
   }
   const clear = r.sectors.filter((x) => x.clear).map((x) => azName(x.az));

@@ -154,11 +154,15 @@ async function overpass(lat, lon, radius) {
  */
 export async function loadLamps(lat, lon, radius) {
   const q = `[out:json][timeout:10];node(around:${Math.round(radius)},${lat},${lon})[highway=street_lamp];out;`;
-  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  // requête GET simple (pas de pré-vérification CORS), plusieurs serveurs miroirs
+  const hosts = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
   let j, err;
   for (const host of hosts) {
-    try { j = await (await fetchT(host, 12000, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).json(); break; }
-    catch (e) { err = e; }
+    try {
+      const r = await fetchT(host + '?data=' + encodeURIComponent(q), 10000);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      j = await r.json(); break;
+    } catch (e) { err = e; }
   }
   if (!j) throw err || new Error('OSM injoignable');
   const loc = localizer(lat, lon);

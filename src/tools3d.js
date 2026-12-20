@@ -110,7 +110,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
     const ln = hit.object?.userData?.line;
     if (ln) html += `<br>Ligne ${ln.kind} (${ln.src}), hauteur supposée`;
     const lp = hit.object?.userData?.lamp;
-    if (lp) html += `<br>Lampadaire (OSM), hauteur ${lp.known ? lp.h + ' m' : '≈ 8 m supposée'}`;
+    if (lp) html += `<br>${lp.lidar ? 'Mât repéré au LiDAR (lampadaire/poteau ?)' : 'Lampadaire (OSM)'}, hauteur ${lp.known ? lp.h + ' m' : '≈ 8 m supposée'}`;
     if (measuring) {
       if (!lastPt) { html = '<b>Départ</b> · ' + html; measures.add(label('Départ', p.clone().add(new THREE.Vector3(0, 6, 0)), 0x3fd07a)); }
       else {
