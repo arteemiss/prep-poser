@@ -26,13 +26,13 @@ export function surfaceOf(g) {
 
 /**
  * Hauteur de masquage vue depuis un observateur en (ox, oy).
- * eyeH : hauteur des yeux au-dessus du sol (ou du toit si onTop).
+ * eyeH : hauteur des yeux au-dessus du sol (ou du sursol si onTop). baseZ : altitude du point d'appui si connue.
  * Renvoie { hide: Float32Array, obsZ } ou null si l'observateur est hors de la grille.
  */
-export function viewshed(g, ox, oy, eyeH = 2, onTop = false) {
+export function viewshed(g, ox, oy, eyeH = 2, onTop = false, baseZ = null) {
   const n = g.n, res = g.res, mns = g.mns || surfaceOf(g);
   const ko = idxOf(g, ox, oy); if (ko < 0) return null;
-  let base = onTop ? mns[ko] : g.mnt[ko];
+  let base = Number.isFinite(baseZ) ? baseZ : onTop ? mns[ko] : g.mnt[ko]; // baseZ : altitude mesurée finement sous l'observateur
   if (!Number.isFinite(base)) base = g.mnt[ko];
   if (!Number.isFinite(base)) return null;
   const obsZ = base + eyeH;
