@@ -26,6 +26,8 @@
   <button id="baseToggle" class="fab">Satellite</button>
   <button id="measureBtn" class="fab">📏 Mesurer</button>
   <button id="searchBtn" class="fab">🔎 DZ autour</button>
+  <button id="visBtn" class="fab">👁 Intervisibilité</button>
+  <div id="pickBar" hidden><span id="pickTxt"></span><button type="button" id="pickCancel">Annuler</button></div>
   <div id="crosshair"></div>
   <div id="hint">Touchez la carte ou cherchez une adresse pour analyser une zone.</div>
 
@@ -42,6 +44,7 @@
       <button id="shareDz">Partager</button>
       <button id="streetView" title="Google Street View" aria-label="Google Street View">👁 Rue</button>
       <button id="googleEarth" title="Google Earth" aria-label="Google Earth">🌍 Earth</button>
+      <button id="infilBtn" title="Itinéraire d'infiltration masqué">🥷 Infiltration</button>
     </div>
   </section>
 
@@ -105,6 +108,42 @@
       <div class="btns">
         <button value="cancel">Annuler</button>
         <button value="ok" class="primary">Chercher</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="infilDlg">
+    <form method="dialog" id="infilForm">
+      <h2>Infiltration et intervisibilité</h2>
+      <p class="small" id="infilCenter"></p>
+      <label class="row">Observateur
+        <select id="infObs">
+          <option value="dz">Sur la DZ</option>
+          <option value="pick">Je le place sur la carte</option>
+          <option value="keep">Garder celui déjà placé</option>
+        </select>
+      </label>
+      <label class="row">Hauteur de ses yeux
+        <span><input type="number" id="infEye" min="0" max="100" step="0.5" inputmode="decimal" /> m</span>
+      </label>
+      <label class="fmtchk"><input type="checkbox" id="infTop" /> Observateur sur un toit (hauteur comptée depuis le toit)</label>
+      <label class="row">Hauteur de vol au-dessus du LiDAR (sol, arbres, toits)
+        <span><input type="number" id="infH" min="0" max="500" step="1" inputmode="numeric" /> m</span>
+      </label>
+      <label class="row">Rayon d'étude autour de la DZ
+        <span><input type="number" id="infR" min="300" max="4000" step="100" inputmode="numeric" /> m</span>
+      </label>
+      <label class="row">Départ de l'itinéraire
+        <select id="infStart">
+          <option value="auto">Meilleures directions (3 propositions)</option>
+          <option value="pick">Un point que je touche sur la carte</option>
+        </select>
+      </label>
+      <p class="small">Calcul local sur l'appareil (quelques secondes), lancé seulement à la demande. Relief, bâtiments et arbres (LiDAR) servent de masques. Au-delà de 2 km la maille grossit.</p>
+      <div class="btns">
+        <button value="cancel">Annuler</button>
+        <button value="layer">Calque seul</button>
+        <button value="route" class="primary">Trouver un itinéraire d'infiltration</button>
       </div>
     </form>
   </dialog>
