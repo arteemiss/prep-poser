@@ -29,13 +29,14 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
   scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 1.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(-100, 200, -60); scene.add(sun);
 
-  // --- surface : sol + sursol, rouge là où l'on est vu à la hauteur de vol ---
-  const step = Math.max(1, Math.ceil(n / 280)), m = Math.floor((n - 1) / step) + 1;
+  // --- surface : sol LiDAR (MNT) lissé + photo ; bâtiments et arbres restent visibles sur la photo.
+  // Le sursol rééchantillonné à la maille d'étude (≈ 5 m) donnait des « montagnes » illisibles : il sert au calcul, pas au dessin.
+  const step = Math.max(1, Math.ceil(n / 450)), m = Math.floor((n - 1) / step) + 1;
   const geo = new THREE.PlaneGeometry(2 * g.half, 2 * g.half, m - 1, m - 1); geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position, col = new Float32Array(pos.count * 3), seenV = new Uint8Array(pos.count);
   for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) {
     const i = Math.min(n - 1, a * step), j = Math.min(n - 1, b * step), q = a * m + b;
-    const x = -g.half + (j + 0.5) * g.res, y = g.half - (i + 0.5) * g.res, s = mns[i * n + j];
+    const x = -g.half + (j + 0.5) * g.res, y = g.half - (i + 0.5) * g.res, s = g.mnt[i * n + j];
     pos.setXYZ(q, x, Number.isFinite(s) ? s - zc : 0, -y);
     seenV[q] = hide[i * n + j] < H && x * x + y * y <= f.radius * f.radius ? 1 : 0;
     col.set(seenV[q] ? [0.95, 0.45, 0.42] : [0.79, 0.73, 0.56], q * 3);
@@ -63,7 +64,10 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
         pts.push([x1, y1]);
       }
       if (pts.length < 2) continue;
-      const air = pts.map(([x, y]) => new THREE.Vector3(x, top(x, y) + H, -y));
+      // altitude de vol : H au-dessus du point le plus haut à ±15 m le long du tracé (pas de dents de scie sur chaque arbre)
+      const tz = pts.map(([x, y]) => top(x, y)), w = Math.max(1, Math.round(15 / g.res));
+      const zmax = tz.map((_, q) => Math.max(...tz.slice(Math.max(0, q - w), q + w + 1)));
+      const air = pts.map(([x, y], q) => new THREE.Vector3(x, zmax[q] + H, -y));
       const c = run.seen ? 0xe5484d : ROUTE_C[idx % 3];
       scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(air, false, 'centripetal'), Math.min(600, air.length * 2), 1.2 * k, 6), new THREE.MeshBasicMaterial({ color: c })));
       const wall = [];
@@ -80,7 +84,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
 
   // --- observateur et lignes de visée vers les points où l'on est dévoilé ---
   const [ox, oy] = f.obs, oz = f.vis.obsZ - zc;
-  const om = new THREE.Mesh(new THREE.SphereGeometry(2.2 * k, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd400 }));
+  const om = new THREE.Mesh(new THREE.SphereGeometry(Math.min(6, 1.5 * k), 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd400 }));
   om.position.set(ox, oz, -oy); scene.add(om);
   scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(ox, oz, -oy), new THREE.Vector3(ox, ground(ox, oy), -oy)]), new THREE.LineBasicMaterial({ color: 0xffd400 })));
   scene.add(scaled(label('Observateur', new THREE.Vector3(ox, oz + 10 * k, -oy), 0xffd400)));
@@ -105,7 +109,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
     scene.add(scaled(label(`⚡ ${c.kind}`, new THREE.Vector3(c.x, top(c.x, c.y) + H + 8 * k, -c.y), 0xff7a00)));
   }
 
-  legend.innerHTML = `<div class="small">Relief : ${g.source || 'LiDAR'} · maille ${g.res * step} m · vol à ${H} m au-dessus du LiDAR</div>`
+  legend.innerHTML = `<div class="small">Relief : ${g.source || 'LiDAR'} · relief affiché maille ${g.res * step} m (calcul ${g.res} m), sol + photo · vol à ${H} m au-dessus du LiDAR</div>`
     + '<div><i style="background:#e5484d"></i>Vu par l\'observateur (sol et itinéraire)</div>'
     + (routes.length ? '<div>' + routes.map(({ idx }) => `<i style="background:#${ROUTE_C[idx % 3].toString(16).padStart(6, '0')}"></i>Itinéraire ${idx + 1} masqué `).join(' ') + '</div>' : '')
     + '<div><i style="background:#ffd400"></i>Observateur, lignes de visée</div>'
@@ -114,7 +118,8 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
 
   attachMeasure({ el, renderer, camera, scene, d: f, R, ground, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
 
-  function scaled(sp) { sp.scale.multiplyScalar(k); return sp; }
+  // étiquettes à taille constante à l'écran (lisibles de loin, pas géantes de près)
+  function scaled(sp) { sp.material.sizeAttenuation = false; sp.scale.set(0.2, 0.0375, 1); return sp; }
   let raf = 0, alive = true;
   const loop = () => { if (!alive) return; controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop); };
   loop();

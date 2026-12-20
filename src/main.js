@@ -692,7 +692,7 @@ let infil = null; // { lat, lon, radius, half, grid, lines, vis, field, routes, 
 let infObsLL = null; // observateur placé (gardé d'une DZ à l'autre)
 let infStartLL = null;
 const ROUTE_COLORS = ['#3b8eea', '#b05cff', '#00c2a8'];
-const infPrefs = () => ({ eyeH: 2, onTop: false, H: 20, radius: 2000, obs: 'dz', start: 'auto', ...(state.infil || {}) });
+const infPrefs = () => ({ eyeH: 2, onGround: false, H: 20, radius: 2000, obs: 'dz', start: 'auto', ...(state.infil || {}) });
 const fmtAz = (a) => String(Math.round(((a % 360) + 360) % 360)).padStart(3, '0');
 
 function infCenter() {
@@ -704,7 +704,7 @@ function openInfilDlg() {
   $('infilCenter').textContent = `Centré sur ${c.label}.`;
   const keep = $('infObs').querySelector('option[value=keep]'); keep.disabled = !infObsLL; keep.hidden = !infObsLL;
   $('infObs').value = p.obs === 'keep' && !infObsLL ? 'dz' : p.obs;
-  $('infEye').value = p.eyeH; $('infTop').checked = !!p.onTop; $('infH').value = p.H; $('infR').value = p.radius; $('infStart').value = p.start;
+  $('infEye').value = p.eyeH; $('infGround').checked = !!p.onGround; $('infH').value = p.H; $('infR').value = p.radius; $('infStart').value = p.start;
   $('infilDlg').showModal();
 }
 $('infilBtn').onclick = openInfilDlg;
@@ -712,7 +712,7 @@ $('visBtn').onclick = () => { if (infil) { infil.layerOn = !infil.layerOn; drawI
 $('infilDlg').addEventListener('close', async () => {
   const want = $('infilDlg').returnValue; if (want !== 'route' && want !== 'layer') return;
   const num = (id, d, lo, hi) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
-  const p = { eyeH: num('infEye', 2, 0, 100), onTop: $('infTop').checked, H: Math.round(num('infH', 20, 0, 500)), radius: Math.round(num('infR', 2000, 300, 4000)), obs: $('infObs').value, start: $('infStart').value };
+  const p = { eyeH: num('infEye', 2, 0, 100), onGround: $('infGround').checked, H: Math.round(num('infH', 20, 0, 500)), radius: Math.round(num('infR', 2000, 300, 4000)), obs: $('infObs').value, start: $('infStart').value };
   state.infil = p; saveState(state);
   const c = infCenter();
   if (p.obs === 'dz') infObsLL = { lat: c.lat, lng: c.lon };
@@ -735,12 +735,30 @@ function pickPoint(msg) {
 function clearInfil() {
   infil = null; infLayer.clearLayers(); $('visBtn').classList.remove('on');
 }
+/**
+ * Appui de l'observateur mesuré finement (LiDAR 50 cm sur 6 m × 6 m) : point haut à moins de 1,5 m
+ * (toit, muret) ou sol. null si indisponible (la grille d'étude, plus grossière, sert alors).
+ */
+async function obsSupport(ll, onGround) {
+  if (DEMO) return null;
+  try {
+    const g = await loadGrid(ll.lat, ll.lng, 3, 0.5);
+    let top = -Infinity, gr = Infinity;
+    for (let i = 0; i < g.n; i++) for (let j = 0; j < g.n; j++) {
+      const x = -g.half + (j + 0.5) * g.res, y = g.half - (i + 0.5) * g.res; if (x * x + y * y > 1.5 * 1.5) continue;
+      const t = g.mnt[i * g.n + j], h = g.mnh ? g.mnh[i * g.n + j] || 0 : 0;
+      if (Number.isFinite(t)) { gr = Math.min(gr, t); top = Math.max(top, t + h); }
+    }
+    if (!Number.isFinite(gr)) return null;
+    return { z: onGround ? gr : top, above: onGround ? 0 : top - gr };
+  } catch { return null; }
+}
 const toLocal = (lat, lon, ll) => { const [x0, y0] = toL93(lat, lon), [x, y] = toL93(ll.lat, ll.lng); return [x - x0, y - y0]; };
 
 let infId = 0;
 async function runInfil(lat, lon, p, want) {
   const id = ++infId;
-  const half = p.radius + 30, res = Math.max(2, Math.ceil(2 * half / 800 * 2) / 2); // 800 × 800 cellules au plus
+  const half = p.radius + 30, res = Math.max(2, Math.ceil(2 * half / 1000 * 2) / 2); // 1000 × 1000 cellules au plus
   if (!DEMO && !inMetropole(lat, lon)) return toast('Seule la France métropolitaine est couverte (données IGN).');
   const [ox, oy] = toLocal(lat, lon, infObsLL);
   if (Math.abs(ox) > half - res || Math.abs(oy) > half - res) return toast('Observateur hors de la zone d\'étude : augmentez le rayon ou rapprochez-le.');
@@ -761,7 +779,10 @@ async function runInfil(lat, lon, p, want) {
     busy('Calcul de l\'intervisibilité…'); await new Promise((r) => setTimeout(r, 30));
     const mod = await import('./infil.js');
     if (!grid.mns) grid.mns = mod.surfaceOf(grid);
-    const vis = mod.viewshed(grid, ox, oy, p.eyeH, p.onTop);
+    busy('Hauteur de l\'observateur…');
+    const support = await obsSupport(infObsLL, p.onGround);
+    const vis = mod.viewshed(grid, ox, oy, p.eyeH, !p.onGround, support && support.z);
+    if (vis) vis.support = support;
     if (!vis) { busy(false); return toast('Observateur hors du relief disponible.'); }
     infil = { lat, lon, radius: p.radius, half, grid, lines, vis, obs: [ox, oy], p, H: p.H, routes: null, layerOn: want === 'layer' || !!(infil && infil.layerOn), want, sel: null, mod };
     if (want === 'route') { busy('Recherche des cheminements masqués…'); await new Promise((r) => setTimeout(r, 30)); computeRoutes(); }
@@ -851,8 +872,9 @@ async function moveObserver(llNew) {
   const [ox, oy] = toLocal(f.lat, f.lon, llNew);
   if (Math.abs(ox) > f.half - f.grid.res || Math.abs(oy) > f.half - f.grid.res) { toast('Observateur hors de la zone d\'étude.'); drawInfil(); return; }
   busy('Calcul de l\'intervisibilité…'); await new Promise((r) => setTimeout(r, 30));
-  const vis = f.mod.viewshed(f.grid, ox, oy, f.p.eyeH, f.p.onTop);
-  if (vis) { f.vis = vis; f.obs = [ox, oy]; if (f.routes) computeRoutes(); }
+  const support = await obsSupport(llNew, f.p.onGround);
+  const vis = f.mod.viewshed(f.grid, ox, oy, f.p.eyeH, !f.p.onGround, support && support.z);
+  if (vis) { vis.support = support; f.vis = vis; f.obs = [ox, oy]; if (f.routes) computeRoutes(); }
   busy(false); drawInfil(); showInfilPanel();
 }
 function selectRoute(k) { if (!infil) return; infil.sel = infil.sel === k ? null : k; drawInfil(); showInfilPanel(); }
@@ -865,7 +887,8 @@ function showInfilPanel() {
   $('sheet').hidden = false; $('sheet').classList.remove('collapsed'); document.body.classList.add('sheet-open'); $('sheetBtns').hidden = true;
   $('verdict').className = 'infil'; $('verdict').textContent = f.routes ? 'INFILTRATION' : 'INTERVISIBILITÉ';
   const od = Math.hypot(...f.obs);
-  $('coordTxt').textContent = `observateur ${od < 5 ? 'sur la DZ' : `à ${fmtDist(od)} au ${fmtAz(Math.atan2(f.obs[0], f.obs[1]) * 180 / Math.PI)}°`} · vol ${f.H} m/LiDAR`;
+  const sup = f.vis.support, perch = sup && sup.above > 0.5 ? ` perché à ${sup.above.toFixed(1)} m` : '';
+  $('coordTxt').textContent = `observateur${perch} ${od < 5 ? 'sur la DZ' : `à ${fmtDist(od)} au ${fmtAz(Math.atan2(f.obs[0], f.obs[1]) * 180 / Math.PI)}°`} · vol ${f.H} m/LiDAR`;
   let html = `<div class="infRow">Hauteur de vol <input type="number" id="infHq" min="0" max="500" step="1" value="${f.H}" inputmode="numeric"/> m au-dessus du LiDAR <button type="button" id="infHgo">Recalculer</button></div>`;
   html += `<label class="fmtchk"><input type="checkbox" id="infLayerOn" ${f.layerOn ? 'checked' : ''}/> Calque d'intervisibilité (rouge = vu à ${f.H} m) · ${Math.round(100 * seen / Math.max(1, tot))} % du rayon vu</label>`;
   html += '<div class="infBtns">'
@@ -886,7 +909,7 @@ function showInfilPanel() {
       return `<li data-k="${k}" class="${f.sel === k ? 'sel' : ''}"><span class="num" style="background:${ROUTE_COLORS[k % 3]}">${k + 1}</span><span class="nm">${bits.join(' · ')}${cr}</span></li>`;
     }).join('') + '</ul>';
   }
-  html += `<p class="small">Rouge pointillé = vu par l'observateur (yeux à ${f.p.eyeH} m${f.p.onTop ? ' au-dessus du toit' : ''}). Masques : relief, bâtiments et arbres du LiDAR (feuillage compté opaque), maille ${g.res} m, ${esc(g.source || '')}. Les câbles ne sont pas dans le LiDAR : vérifiez les lignes ⚡. Aide à la préparation, reconnaissance obligatoire.</p>`;
+  html += `<p class="small">Rouge pointillé = vu par l'observateur (yeux à ${f.p.eyeH} m au-dessus de ${f.p.onGround ? 'son sol' : 'son appui'}). Masques : relief, bâtiments et arbres du LiDAR (feuillage compté opaque), maille ${g.res} m, ${esc(g.source || '')}. Les câbles ne sont pas dans le LiDAR : vérifiez les lignes ⚡. Aide à la préparation, reconnaissance obligatoire.</p>`;
   $('details').innerHTML = html;
   const reH = async () => {
     const v = Math.round(parseFloat($('infHq').value)); if (!Number.isFinite(v)) return;
