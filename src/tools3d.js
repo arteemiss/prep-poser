@@ -19,7 +19,7 @@ export function label(text, position, color) {
  * Lignes électriques (hauteur supposée : non fournie par les données), avec trace au sol et poteaux.
  * ground(x, y) = altitude du sol dans le repère de la vue. Renvoie le nombre de tronçons dessinés.
  */
-export function addLines(target, d, half, ground, pickables) {
+export function addLines(target, d, half, ground, pickables, scale = 1) {
   let n3d = 0;
   const inside = (x, y) => Math.abs(x) < half && Math.abs(y) < half;
   for (const l of d.lines || []) {
@@ -40,14 +40,14 @@ export function addLines(target, d, half, ground, pickables) {
       n3d++;
       const air = run.map(([x, y]) => new THREE.Vector3(x, ground(x, y) + hh, -y));
       const curve = new THREE.CatmullRomCurve3(air, false, 'centripetal');
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, run.length * 2), l.kind === 'HTB' ? 0.5 : 0.3, 6), new THREE.MeshBasicMaterial({ color }));
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, run.length * 2), (l.kind === 'HTB' ? 0.5 : 0.3) * scale, 6), new THREE.MeshBasicMaterial({ color }));
       tube.userData.line = l; target.add(tube); pickables.push(tube);
       const gl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(run.map(([x, y]) => new THREE.Vector3(x, ground(x, y) + 0.5, -y))), new THREE.LineDashedMaterial({ color, dashSize: 3, gapSize: 2 }));
       gl.computeLineDistances(); target.add(gl);
     }
     for (const [x, y] of l.pts) { // poteaux / pylônes schématiques
       if (!inside(x, y)) continue;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, hh, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }));
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.2 * scale, 0.3 * scale, hh, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }));
       pole.position.set(x, ground(x, y) + hh / 2, -y); target.add(pole);
     }
   }
