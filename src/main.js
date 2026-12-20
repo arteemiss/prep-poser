@@ -2,7 +2,7 @@ import 'leaflet/dist/leaflet.css';
 import './style.css';
 import L from 'leaflet';
 import { parseCoord, fmtDM, toL93, fromL93, inMetropole, azName, COORD_FORMATS, fmtCoords } from './geo.js';
-import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater, loadLamps } from './data.js';
+import { geocode, loadGrid, loadLines, loadWind, loadBuildingAt, loadWater, loadBands, loadLamps } from './data.js';
 import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
 import { decodeRoof, findPoles } from './roof.js';
@@ -556,12 +556,14 @@ $('searchBtn').onclick = () => {
   sel.add(new Option('Centre de la carte (croix)', 'map'));
   $('searchRadius').value = String(state.searchRadius || 500);
   $('searchCount').value = String(state.searchCount || 5);
+  const so = state.searchOpts || {}; $('allowRoads').checked = !!so.allowRoads; $('allowRails').checked = !!so.allowRails;
   $('searchProfile').textContent = `Profil ${state.current} : Ø ${s.diameter} m, dévers ≤ ${s.maxSlope}°` + (s.rope.enabled ? `, corde lisse ≤ ${s.rope.maxHover} m` : ', poser au sol uniquement') + (s.requireCorridor ? ', couloir d\'approche exigé' : '');
   $('searchDlg').showModal();
 };
 $('searchDlg').addEventListener('close', () => {
   if ($('searchDlg').returnValue !== 'ok') return;
-  state.searchRadius = Math.min(3000, Math.max(100, Math.round(+$('searchRadius').value || 500))); state.searchCount = +$('searchCount').value; saveState(state);
+  state.searchRadius = Math.min(3000, Math.max(100, Math.round(+$('searchRadius').value || 500))); state.searchCount = +$('searchCount').value;
+  state.searchOpts = { allowRoads: $('allowRoads').checked, allowRails: $('allowRails').checked }; saveState(state);
   let lat, lon;
   if ($('searchCenter').value === 'last' && last) ({ lat, lon } = last);
   else { const c = map.getCenter(); lat = c.lat; lon = c.lng; }
@@ -590,22 +592,24 @@ async function runSearch(lat, lon, radius, count) {
   map.fitBounds(L.latLng(lat, lon).toBounds(radius * 2.2), { animate: false });
   const t0 = performance.now();
   try {
-    let grid, lines = [], water = [], linesInfo = null, waterOk = true;
+    let grid, lines = [], water = [], bands = [], bandsFailed = 0, linesInfo = null, waterOk = true;
     busy(`Relief sur ${fmtDist(2 * radius)} (maille ${res} m)…`);
     if (DEMO) {
       const demo = await import('./demo.js'); const d = demo.demoData(half, res); grid = d.grid; lines = d.linesInfo.lines;
     } else {
       const pLines = loadLines(lat, lon, half).catch(() => ({ lines: [], failed: 3, total: 3 }));
       const pWater = loadWater(lat, lon, half).catch(() => { waterOk = false; return []; });
+      const so = state.searchOpts || {}, wantRoads = !so.allowRoads, wantRails = !so.allowRails;
+      const pBands = wantRoads || wantRails ? loadBands(lat, lon, half, { roads: wantRoads, rails: wantRails }).catch(() => ({ bands: [], failed: 1 })) : Promise.resolve({ bands: [], failed: 0 });
       grid = await loadGrid(lat, lon, half, res);
       busy('Lignes électriques et plans d\'eau…');
-      [linesInfo, water] = await Promise.all([pLines, pWater]); lines = linesInfo.lines;
+      let bi; [linesInfo, water, bi] = await Promise.all([pLines, pWater, pBands]); lines = linesInfo.lines; bands = bi.bands; bandsFailed = bi.failed;
     }
     if (id !== searchId) return;
     busy('Recherche des zones dégagées…');
     await new Promise((r) => setTimeout(r, 30)); // laisse l'écran se mettre à jour
     const { findCandidates, VERDICT_RANK } = await import('./search.js');
-    const { candidates, stats } = findCandidates(grid, s, lines, water, radius, count * 2 + 2);
+    const { candidates, stats } = findCandidates(grid, s, lines, water, radius, count * 2 + 2, bands);
     if (id !== searchId) return;
     // vérification fine (relief à la qualité choisie, petite fenêtre) des meilleures candidates, 3 à la fois
     const vHalf = Math.ceil(R + (s.requireCorridor ? s.approachLength : 15));
@@ -627,7 +631,7 @@ async function runSearch(lat, lon, radius, count) {
     results.sort((a, b) => VERDICT_RANK[a.r.verdict] - VERDICT_RANK[b.r.verdict] || b.c.score - a.c.score);
     results.splice(count);
     results.forEach((x, k) => { x.num = k + 1; });
-    search = { lat, lon, radius, results, stats, grid, waterOk, linesInfo, secs: (performance.now() - t0) / 1000, settings: s };
+    search = { lat, lon, radius, results, stats, grid, waterOk, linesInfo, bands, bandsFailed, opts: { ...(state.searchOpts || {}) }, secs: (performance.now() - t0) / 1000, settings: s };
     busy(false);
     drawSearch(); showSearchList();
   } catch (e) {
@@ -672,6 +676,9 @@ function showSearchList() {
     html += `<p>Aucune zone de Ø ${s.diameter} m dégagée avec un dévers ≤ ${s.maxSlope}° dans ce rayon.</p><p class="small">Essayez un rayon plus grand${s.rope.enabled ? '' : ', l\'option corde lisse'} ou un profil avec une zone plus petite.</p>`;
   }
   const notes = [`Recherche en ${search.secs.toFixed(0)} s, relief maille ${stats.res} m (${esc(search.grid.source)}), vérification fine de chaque proposition.`];
+  const o = search.opts || {};
+  const excl = [!o.allowRoads && 'autoroutes et 4 voies', !o.allowRails && 'voies ferrées'].filter(Boolean);
+  if (excl.length) notes.push(search.bandsFailed ? `<span class="warn">Gros axes IGN non chargés : vérifier qu'aucune proposition n'est sur une ${excl.join(' ou ')}.</span>` : `Exclus : ${excl.join(', ')} (${search.bands.length} tronçons dans la zone).`);
   if (!search.waterOk) notes.push('Plans d\'eau IGN non chargés : vérifier qu\'aucune proposition n\'est sur l\'eau.');
   if (search.linesInfo && search.linesInfo.status) notes.push('Lignes : ' + search.linesInfo.status.map((x) => `${x.name} ${x.ok ? '✓ ' + x.n : '✗'}`).join(', ') + '.');
   if (!s.rope.enabled) notes.push('Poser au sol uniquement (corde lisse désactivée dans les réglages).');

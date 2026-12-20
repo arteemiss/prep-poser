@@ -42,3 +42,12 @@ c = findCandidates(grid(() => 100, forest), S, [], [], 280).candidates[0];
 const g2 = grid((x, y) => 100, (x, y) => forest(x + c.x, y + c.y), 40, 1);
 assert.equal(analyse(g2, S).verdict, 'favorable');
 console.log('search OK');
+// autoroute (bande de 16 m de demi-largeur) au milieu d'une grande prairie : pas de proposition sur ou près de l'axe
+{
+  const g = grid(() => 100, () => 0, 300, 2);
+  const free = findCandidates(g, S, [], [], 250, 20).candidates;
+  assert.ok(free.some((k) => Math.abs(k.y) < 25));
+  const r2 = findCandidates(g, S, [], [], 250, 20, [{ pts: [[-400, 0], [400, 0]], w: 16 }]).candidates;
+  assert.ok(r2.length > 0 && r2.every((k) => Math.abs(k.y) > 25 + 16 - 2), JSON.stringify(r2.map((k) => k.y)));
+  console.log('bandes OK');
+}

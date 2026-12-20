@@ -248,3 +248,31 @@ export async function loadWater(lat, lon, half) {
   }
   return rings;
 }
+
+/**
+ * Gros axes (option de recherche) : autoroutes et routes à 2 chaussées, voies ferrées (BD TOPO).
+ * Renvoie des bandes interdites [{pts, w, kind}] en repère local, w = demi-largeur + marge (m).
+ */
+export async function loadBands(lat, lon, half, { roads = true, rails = true } = {}) {
+  const [x0, y0] = toL93(lat, lon);
+  const bb = [x0 - half, y0 - half, x0 + half, y0 + half].map((v) => v.toFixed(1));
+  const toLoc = ([x, y]) => [x - x0, y - y0];
+  const get = async (type, cql, keep) => {
+    const base = `${GPF}/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=${type}&SRSNAME=EPSG:2154&OUTPUTFORMAT=application/json`;
+    let j;
+    // filtre côté serveur (léger) ; à défaut, emprise seule et tri ici
+    try { j = await (await fetchT(`${base}&COUNT=3000&CQL_FILTER=${encodeURIComponent(`${cql} AND BBOX(geometrie,${bb.join(',')},'EPSG:2154')`)}`, 15000)).json(); if (!j.features) throw 0; }
+    catch { j = await (await fetchT(`${base}&COUNT=5000&BBOX=${bb.join(',')},urn:ogc:def:crs:EPSG::2154`, 20000)).json(); }
+    return (j.features || []).filter((f) => keep(f.properties || {}));
+  };
+  const lines = (f) => { const gm = f.geometry; if (!gm) return []; return (gm.type === 'LineString' ? [gm.coordinates] : gm.type === 'MultiLineString' ? gm.coordinates : []).map((c) => c.map(toLoc)); };
+  const jobs = [];
+  if (roads) jobs.push(get('BDTOPO_V3:troncon_de_route', "nature IN ('Type autoroutier','Route à 2 chaussées','Bretelle')",
+    (p) => /autoroutier|2 chauss|bretelle/i.test(p.nature || '') && !/souterrain|tunnel/i.test(String(p.position_par_rapport_au_sol || '')) && String(p.position_par_rapport_au_sol ?? '0') !== '-1')
+    .then((fs) => fs.flatMap((f) => lines(f).map((pts) => ({ pts, kind: 'route', w: Math.max(4, (+f.properties.largeur_de_chaussee || 8) / 2) + 4 })))));
+  if (rails) jobs.push(get('BDTOPO_V3:troncon_de_voie_ferree', "position_par_rapport_au_sol <> '-1'",
+    (p) => String(p.position_par_rapport_au_sol ?? '0') !== '-1')
+    .then((fs) => fs.flatMap((f) => lines(f).map((pts) => ({ pts, kind: 'rail', w: 8 * Math.max(1, +f.properties.nombre_de_voies || 1) / 2 + 4 })))));
+  const out = await Promise.allSettled(jobs);
+  return { bands: out.flatMap((o) => (o.status === 'fulfilled' ? o.value : [])), failed: out.filter((o) => o.status === 'rejected').length };
+}

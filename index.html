@@ -100,12 +100,17 @@
       <label class="row">Autour de
         <select id="searchCenter"></select>
       </label>
-      <label class="row">Rayon depuis ce point (max 3 km)
-        <span><input type="number" id="searchRadius" min="100" max="3000" step="50" inputmode="numeric" /> m</span>
-      </label>
-      <label class="row">Nombre de propositions
-        <select id="searchCount"><option>3</option><option selected>5</option><option>8</option></select>
-      </label>
+      <fieldset>
+        <legend>Options de recherche</legend>
+        <label class="row">Rayon depuis ce point (max 3 km)
+          <span><input type="number" id="searchRadius" min="100" max="3000" step="50" inputmode="numeric" /> m</span>
+        </label>
+        <label class="row">Nombre de propositions
+          <select id="searchCount"><option>3</option><option selected>5</option><option>8</option></select>
+        </label>
+        <label class="fmtchk"><input type="checkbox" id="allowRoads" /> Accepter les autoroutes et 4 voies (exclues sinon)</label>
+        <label class="fmtchk"><input type="checkbox" id="allowRails" /> Accepter les voies ferrées (exclues sinon)</label>
+      </fieldset>
       <p class="small">Au-delà de 1 km la recherche est plus longue (maille plus grosse). Cherche les zones dégagées de tout obstacle (bâti, arbres, eau, lignes) avec un dévers acceptable, puis vérifie chacune finement comme en mode 1. Corde lisse proposée seulement si l'option est cochée dans les réglages.</p>
       <div class="btns">
         <button value="cancel">Annuler</button>
