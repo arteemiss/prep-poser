@@ -53,7 +53,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
     });
   }
 
-  // --- itinéraires à la hauteur de vol, avec rideau jusqu'au sol pour lire le relief ---
+  // --- itinéraires à la hauteur de vol : fil fin semi-transparent (Leon), avec rideau très léger jusqu'au sol pour lire le relief ---
   const routes = (f.routes || []).map((r, idx) => ({ r, idx })).filter(({ idx }) => f.sel == null || f.sel === idx);
   for (const { r, idx } of routes) {
     for (const run of r.runs) {
@@ -68,15 +68,15 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
       const tz = pts.map(([x, y]) => top(x, y)), w = Math.max(1, Math.round(15 / g.res));
       const zmax = tz.map((_, q) => Math.max(...tz.slice(Math.max(0, q - w), q + w + 1)));
       const air = pts.map(([x, y], q) => new THREE.Vector3(x, zmax[q] + H, -y));
-      const c = run.seen ? 0xe5484d : ROUTE_C[idx % 3];
-      scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(air, false, 'centripetal'), Math.min(600, air.length * 2), 1.2 * k, 6), new THREE.MeshBasicMaterial({ color: c })));
+      const c = run.seen ? 0xc0001a : ROUTE_C[idx % 3];
+      scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(air, false, 'centripetal'), Math.min(800, air.length * 3), 0.6, 6), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.8, depthWrite: false })));
       const wall = [];
       for (let q = 1; q < pts.length; q++) {
         const [xa, ya] = pts[q - 1], [xb, yb] = pts[q];
         const A = air[q - 1], B = air[q], a0 = new THREE.Vector3(xa, ground(xa, ya), -ya), b0 = new THREE.Vector3(xb, ground(xb, yb), -yb);
         wall.push(a0, A, B, a0, B, b0);
       }
-      scene.add(new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(wall), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })));
+      scene.add(new THREE.Mesh(new THREE.BufferGeometry().setFromPoints(wall), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false })));
     }
     const [sx, sy] = r.start;
     scene.add(scaled(label(`${idx + 1}`, new THREE.Vector3(sx, top(sx, sy) + H + 12 * k, -sy), ROUTE_C[idx % 3])));
@@ -84,7 +84,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
 
   // --- observateur et lignes de visée vers les points où l'on est dévoilé ---
   const [ox, oy] = f.obs, oz = f.vis.obsZ - zc;
-  const om = new THREE.Mesh(new THREE.SphereGeometry(Math.min(6, 1.5 * k), 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd400 }));
+  const om = new THREE.Mesh(new THREE.SphereGeometry(2, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd400, transparent: true, opacity: 0.5, depthWrite: false }));
   om.position.set(ox, oz, -oy); scene.add(om);
   scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(ox, oz, -oy), new THREE.Vector3(ox, ground(ox, oy), -oy)]), new THREE.LineBasicMaterial({ color: 0xffd400 })));
   scene.add(scaled(label('Observateur', new THREE.Vector3(ox, oz + 10 * k, -oy), 0xffd400)));
