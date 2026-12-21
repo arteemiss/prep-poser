@@ -66,6 +66,8 @@
       <label class="row">Qualité du relief et de la 3D (tous profils)
         <select id="qualitySel"></select>
       </label>
+      <label class="fmtchk"><input type="checkbox" id="ringOn" /> Cercle autour de la DZ (carte et 3D)</label>
+      <label class="row">Rayon du cercle <span><input id="ringVal" type="number" min="0.01" step="any" style="width:5.5em" /> <select id="ringUnit"><option value="m">m</option><option value="km">km</option><option value="NM">NM (nautique)</option></select></span></label>
       <label class="fmtchk"><input type="checkbox" id="lampsOn" /> Afficher les lampadaires (OpenStreetMap, couverture partielle, tous profils)</label>
       <label class="row">Diamètre de recherche des lampadaires <span><input id="lampDia" type="number" min="100" max="1000" step="50" style="width:5em" /> m</span></label>
       <label class="fmtchk"><input type="checkbox" id="corrOn" /> Exiger un couloir d'approche/départ dégagé (pente ci-dessus) pour être FAVORABLE</label>

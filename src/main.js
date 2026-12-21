@@ -12,6 +12,7 @@ import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSetting
 const $ = (id) => document.getElementById(id);
 const DEMO = new URLSearchParams(location.search).has('demo');
 let state = loadState();
+if (!state.ring) state.ring = { on: false, value: 5, unit: 'km' }; // cercle autour de la DZ, désactivé par défaut
 if (!Array.isArray(state.pins)) state.pins = []; // épingles de l'utilisateur (nom, couleur, hauteur), gardées sur l'appareil
 if (!state.lamps) state.lamps = { on: false, diameter: 300 }; // option lampadaires, désactivée par défaut
 if (!Array.isArray(state.coordFormats) || !state.coordFormats.length) state.coordFormats = ['dm'];
@@ -90,6 +91,10 @@ $('pinBtn').onclick = () => {
   if (pinning) toast('Touchez la carte pour planter une épingle (ou une épingle pour la modifier).');
 };
 pinHooks.list = () => state.pins; pinHooks.edit = editPin;
+const RING_UNITS = { m: 1, km: 1000, NM: 1852 };
+const ringMeters = () => (state.ring.on && state.ring.value > 0 ? state.ring.value * (RING_UNITS[state.ring.unit] || 1) : null);
+const ringLabel = () => `${String(state.ring.value).replace('.', ',')} ${state.ring.unit}`;
+pinHooks.ring = ringMeters; pinHooks.ringLabel = ringLabel;
 
 /* ---------------- Mesure sur la carte ---------------- */
 let measuring = false, mPts = [];
@@ -262,6 +267,12 @@ function draw(d) {
     L.polyline([ll(r1 * Math.sin(rad), r1 * Math.cos(rad)), ll(r2 * Math.sin(rad), r2 * Math.cos(rad))],
       { color: sec.clear ? '#2fbf6b' : '#e5484d', weight: sec.clear ? 5 : 4, opacity: 0.9 })
       .bindTooltip(`${azName(sec.az)} : ${sec.clear ? 'dégagé' : 'bloqué (' + sec.blockedBy + ')'}`).addTo(overlay);
+  }
+  // cercle autour de la DZ (option)
+  const rm = ringMeters();
+  if (rm) {
+    L.circle([lat, lon], { radius: rm, color: '#ff3df5', weight: 2.5, dashArray: '8 6', fill: false, interactive: false }).addTo(overlay);
+    L.tooltip({ permanent: true, direction: 'center', className: 'measure-tip' }).setLatLng(ll(0, rm)).setContent(ringLabel()).addTo(overlay);
   }
   // zone
   L.circle([lat, lon], { radius: r.R, color: col, weight: 3, fillColor: col, fillOpacity: 0.18 }).addTo(overlay);
@@ -490,6 +501,7 @@ function fillSettings() {
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/> ${f.label}</label>`).join('');
   $('corrOn').checked = !!s.requireCorridor;
+  $('ringOn').checked = !!state.ring.on; $('ringVal').value = state.ring.value; $('ringUnit').value = state.ring.unit;
   $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
   $('googleKey').value = state.googleKey || '';
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
@@ -520,6 +532,7 @@ $('delProfile').onclick = () => {
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
   state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value;
+  { const v = parseFloat(String($('ringVal').value).replace(',', '.')); state.ring = { on: $('ringOn').checked, value: v > 0 ? v : state.ring.value, unit: $('ringUnit').value }; }
   state.lamps = { on: $('lampsOn').checked, diameter: Math.min(1000, Math.max(100, +$('lampDia').value || 300)) };
   state.googleKey = $('googleKey').value.trim();
   const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];
