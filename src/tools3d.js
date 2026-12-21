@@ -106,6 +106,24 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
       const z = Number.isFinite(p.h) ? ground(x, y) + p.h : (surface || ground)(x, y);
       pinsG.add(pinMesh(p, x, y, z));
     }
+    // cercle autour de la DZ (option) : suit le sol, coupé au bord de la zone 3D
+    const ringM = pinHooks.ring();
+    if (ringM) {
+      const segs = [], n = Math.min(720, Math.max(96, Math.round(ringM / 3)));
+      let cur = [];
+      for (let k = 0; k <= n; k++) {
+        const t = k / n * Math.PI * 2, x = ringM * Math.sin(t), y = ringM * Math.cos(t);
+        if (Math.abs(x) < half && Math.abs(y) < half) cur.push(new THREE.Vector3(x, ground(x, y) + 1, -y));
+        else if (cur.length) { segs.push(cur); cur = []; }
+      }
+      if (cur.length) segs.push(cur);
+      for (const sg of segs) if (sg.length > 1) {
+        const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(sg), new THREE.LineDashedMaterial({ color: 0xff3df5, dashSize: 6, gapSize: 3 }));
+        ln.computeLineDistances(); pinsG.add(ln);
+      }
+      const lbl = pinHooks.ringLabel ? pinHooks.ringLabel() : Math.round(ringM) + ' m';
+      for (const [x, y] of [[0, ringM], [ringM, 0], [0, -ringM], [-ringM, 0]]) if (Math.abs(x) < half && Math.abs(y) < half) { pinsG.add(label(lbl, new THREE.Vector3(x, ground(x, y) + 8, -y), 0xff3df5)); break; }
+    }
   };
   drawPins();
   let pinning = false;
@@ -133,7 +151,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
     const rect = renderer.domElement.getBoundingClientRect();
     ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const pinHit = ray.intersectObjects(pinsG.children, true)[0];
+    const pinHit = ray.intersectObjects(pinsG.children, true).find((h) => h.object.userData.pin);
     if (pinHit && (pinning || !measuring)) {
       const old = pinHit.object.userData.pin;
       if (pinning) { pinHooks.edit(old).then(() => drawPins()); return; }
