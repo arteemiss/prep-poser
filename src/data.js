@@ -155,11 +155,11 @@ async function overpass(lat, lon, radius) {
 export async function loadLamps(lat, lon, radius) {
   const q = `[out:json][timeout:10];node(around:${Math.round(radius)},${lat},${lon})[highway=street_lamp];out;`;
   // requête GET simple (pas de pré-vérification CORS), plusieurs serveurs miroirs
-  const hosts = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  const hosts = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
   let j, err;
   for (const host of hosts) {
     try {
-      const r = await fetchT(host + '?data=' + encodeURIComponent(q), 10000);
+      const r = await fetchT(host + '?data=' + encodeURIComponent(q), 5000);
       if (!r.ok) throw new Error('HTTP ' + r.status);
       j = await r.json(); break;
     } catch (e) { err = e; }
@@ -173,7 +173,28 @@ export async function loadLamps(lat, lon, radius) {
   });
 }
 /** Toutes les lignes aériennes connues dans le rayon. Chaque source peut échouer sans bloquer. */
+/**
+ * Cache des lignes (30 min) : on télécharge un peu plus large (+250 m) ; un nouveau point proche
+ * réutilise ce qui est déjà là, sans réseau. Les tracés sont recentrés sur le nouveau point.
+ */
+let linesCache = null;
 export async function loadLines(lat, lon, radius) {
+  const [px, py] = toL93(lat, lon);
+  const c = linesCache;
+  if (c && Date.now() - c.t < 30 * 60e3) {
+    const dx = c.x0 - px, dy = c.y0 - py;
+    if (Math.hypot(dx, dy) + radius <= c.radius) {
+      const res = await c.p;
+      return { ...res, cached: true, lines: res.lines.map((l) => ({ ...l, pts: l.pts.map(([x, y]) => [x + dx, y + dy]) })) };
+    }
+  }
+  const R = radius + 250;
+  const p = loadLinesNet(lat, lon, R);
+  linesCache = { x0: px, y0: py, radius: R, t: Date.now(), p };
+  p.then((r) => { if (r.failed && linesCache && linesCache.p === p) linesCache = null; }, () => { if (linesCache && linesCache.p === p) linesCache = null; });
+  return p;
+}
+async function loadLinesNet(lat, lon, radius) {
   // RTE (ODRE) et OpenStreetMap ne répondent pas depuis la tablette (15/12) : retirés pour ne pas ralentir.
   // La haute tension vient de la BD TOPO IGN.
   const names = ['Enedis BT', 'Enedis HTA', 'IGN'];

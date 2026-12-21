@@ -218,31 +218,50 @@ async function runAnalysis(lat, lon) {
   drawPending(lat, lon, s);
   busy('Téléchargement du relief…');
   try {
-    let grid, linesInfo, wind, lamps = null;
-    const lampR = state.lamps.diameter / 2;
+    let grid, linesInfo, wind, lamps = null, pLines = null, pWind = null, pLamps = null;
+    const lampR = state.lamps.diameter / 2, t0 = performance.now(), times = {};
+    const timed = (k, pr) => pr.finally(() => { times[k] = Math.round(performance.now() - t0); });
     if (DEMO) {
       const demo = await import('./demo.js');
       let dl; ({ grid, linesInfo, wind, lamps: dl } = demo.demoData(half, gridRes, /demo=toit/.test(location.search)));
       if (state.lamps.on) lamps = { ok: true, radius: lampR, list: dl.filter((l) => Math.hypot(l.x, l.y) <= lampR) };
     } else {
-      const pLamps = state.lamps.on ? loadLamps(lat, lon, lampR).then((list) => ({ ok: true, radius: lampR, list }), (e) => ({ ok: false, err: String(e && e.message || e).slice(0, 60), radius: lampR, list: [] })) : null;
-      const pWind = loadWind(lat, lon).catch(() => null);
-      const pLines = loadLines(lat, lon, Math.max(half, s.mapDiameter / 2)).catch(() => ({ lines: [], failed: 3, total: 3 }));
-      grid = await loadGrid(lat, lon, half, gridRes);
-      busy('Lignes électriques et vent…');
-      [linesInfo, wind, lamps] = await Promise.all([pLines, pWind, pLamps]);
+      // tout part en même temps ; seul le relief est attendu avant le premier affichage
+      pLamps = state.lamps.on ? timed('lampadaires', loadLamps(lat, lon, lampR)).then((list) => ({ ok: true, radius: lampR, list }), (e) => ({ ok: false, err: String(e && e.message || e).slice(0, 60), radius: lampR, list: [] })) : null;
+      let windV, linesV;
+      pWind = timed('vent', loadWind(lat, lon)).catch(() => null).then((v) => (windV = v));
+      pLines = timed('lignes', loadLines(lat, lon, Math.max(half, s.mapDiameter / 2))).catch(() => ({ lines: [], failed: 3, total: 3 })).then((v) => (linesV = v));
+      grid = await timed('relief', loadGrid(lat, lon, half, gridRes));
+      await new Promise((r) => setTimeout(r, 0)); // laisse passer ce qui est déjà arrivé
+      linesInfo = linesV || { lines: [], pending: true, status: null };
+      wind = windV ?? null;
     }
     if (id !== runId) return;
-    if (lamps) { // + mâts repérés au LiDAR (sans réseau), sans doublon avec OSM
-      const poles = findPoles(grid, lampR).filter((p) => !lamps.list.some((l) => Math.hypot(l.x - p.x, l.y - p.y) < 3));
-      lamps = { ...lamps, osm: lamps.list.length, lidar: poles.length, list: lamps.list.concat(poles) };
+    const show = (li, wi, la) => {
+      let lp = la;
+      if (lp) { // + mâts repérés au LiDAR (sans réseau), sans doublon avec OSM
+        const poles = findPoles(grid, lampR).filter((p) => !lp.list.some((l) => Math.hypot(l.x - p.x, l.y - p.y) < 3));
+        lp = { ...lp, osm: lp.list.length, lidar: poles.length, list: lp.list.concat(poles) };
+      }
+      const result = analyse(grid, s, li.lines, wi);
+      if (li.pending) result.warnings.unshift('Lignes électriques en cours de chargement… le verdict peut encore changer.');
+      const prev = last && last.lat === lat && last.lon === lon ? last : null;
+      last = { lat, lon, grid, lines: li.lines, linesInfo: li, wind: wi, lamps: lp, result, settings: s, half, times,
+        building: prev ? prev.building : undefined };
+      if (!result.ok) return false;
+      if (prev && prev.result.roofInfo && !result.roofInfo) result.roofInfo = prev.result.roofInfo;
+      draw(last); showSheet(last); return true;
+    };
+    busy(linesInfo.pending ? 'Lignes électriques…' : false);
+    if (!show(linesInfo, wind, lamps && !pLamps ? lamps : null)) { busy(false); toast(last.result.error); return; }
+    updateCoordBar();
+    if (wantsAutoRoof(last)) { const d = last; attachRoofInfo(d, true).then(() => { if (d === last && id === runId) { draw(last); showSheet(last); } }); }
+    if (!DEMO) {
+      // compléments au fil de l'eau : lignes + vent, puis lampadaires (n'empêchent jamais l'affichage)
+      if (linesInfo.pending || !wind) { const [li, wi] = await Promise.all([pLines, pWind]); if (id !== runId) return; linesInfo = li; wind = wi; busy(false); show(linesInfo, wind, null); }
+      busy(false);
+      if (pLamps) { const la = await pLamps; if (id !== runId) return; show(linesInfo, wind, la); }
     }
-    const result = analyse(grid, s, linesInfo.lines, wind);
-    last = { lat, lon, grid, lines: linesInfo.lines, linesInfo, wind, lamps, result, settings: s, half };
-    busy(false);
-    if (!result.ok) { toast(result.error); return; }
-    draw(last); showSheet(last); updateCoordBar();
-    if (wantsAutoRoof(last)) { const d = last; await attachRoofInfo(d, true); if (d === last && id === runId) { draw(last); showSheet(last); } }
     // précharge discrètement le module 3D pour qu'il s'ouvre vite
     (window.requestIdleCallback || setTimeout)(() => import('./view3d.js').catch(() => {}));
   } catch (e) {
@@ -363,7 +382,8 @@ function showSheet(d) {
   if (s.diameter / 2 + s.approachLength > grid.half) r.warnings.push(`Couloirs analysés seulement jusqu'à ${Math.round(grid.half - s.diameter / 2)} m (diamètre étudié ${s.window3d} m)`);
   if (r.warnings.length) html += '<ul class="warn">' + r.warnings.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>';
   const lf = linesInfo.status ? ' · Lignes : ' + linesInfo.status.map((x) => `${x.name} ${x.ok ? '✓ ' + x.n : '✗'}`).join(', ') : (linesInfo.failed ? ` · ${linesInfo.failed}/${linesInfo.total} source(s) de lignes injoignable(s)` : '');
-  html += `<p class="small">Relief : ${esc(grid.source)}${lf} (hauteur des câbles non connue). Aide à la préparation seulement : la reconnaissance visuelle reste obligatoire.</p>`;
+  const tt = d.times && Object.keys(d.times).length ? ' · Temps : ' + Object.entries(d.times).map(([k, v]) => `${k} ${(v / 1000).toFixed(1)} s`).join(', ') + (linesInfo.cached ? ' (lignes en mémoire)' : '') : '';
+  html += `<p class="small">Relief : ${esc(grid.source)}${lf}${tt} (hauteur des câbles non connue). Aide à la préparation seulement : la reconnaissance visuelle reste obligatoire.</p>`;
   $('details').innerHTML = html;
   const tg = document.createElement('button'); tg.id = 'roofToggle';
   tg.textContent = r.roof ? '⛰ Étudier au sol' : '🏢 Étudier sur le toit';
