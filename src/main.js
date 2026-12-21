@@ -95,6 +95,24 @@ const RING_UNITS = { m: 1, km: 1000, NM: 1852 };
 const ringMeters = () => (state.ring.on && state.ring.value > 0 ? state.ring.value * (RING_UNITS[state.ring.unit] || 1) : null);
 const ringLabel = () => `${String(state.ring.value).replace('.', ',')} ${state.ring.unit}`;
 pinHooks.ring = ringMeters; pinHooks.ringLabel = ringLabel;
+/** Outil cercle (comme Épingle / Mesurer) : rayon + unité, ou masquer. Renvoie une promesse résolue à la fermeture. */
+function editRing() {
+  $('ringVal').value = state.ring.value; $('ringUnit').value = state.ring.unit; $('ringOff').hidden = !state.ring.on;
+  $('ringDlg').returnValue = ''; $('ringDlg').showModal();
+  return new Promise((resolve) => {
+    $('ringDlg').addEventListener('close', () => {
+      const v = $('ringDlg').returnValue;
+      if (v === 'off') state.ring.on = false;
+      else if (v === 'ok') { const x = parseFloat(String($('ringVal').value).replace(',', '.')); state.ring = { on: true, value: x > 0 ? x : state.ring.value, unit: $('ringUnit').value }; }
+      else return resolve(false);
+      saveState(state); updateRingBtn(); if (last) draw(last); resolve(true);
+    }, { once: true });
+  });
+}
+const updateRingBtn = () => { $('ringBtn').classList.toggle('on', !!state.ring.on); $('ringBtn').textContent = state.ring.on ? `⭕ ${ringLabel()}` : '⭕ Cercle'; };
+$('ringBtn').onclick = () => { if (!last) return toast('Choisissez d\'abord une DZ (touchez la carte).'); editRing(); };
+pinHooks.editRing = editRing;
+updateRingBtn();
 
 /* ---------------- Mesure sur la carte ---------------- */
 let measuring = false, mPts = [];
@@ -501,7 +519,6 @@ function fillSettings() {
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/> ${f.label}</label>`).join('');
   $('corrOn').checked = !!s.requireCorridor;
-  $('ringOn').checked = !!state.ring.on; $('ringVal').value = state.ring.value; $('ringUnit').value = state.ring.unit;
   $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
   $('googleKey').value = state.googleKey || '';
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
@@ -532,7 +549,6 @@ $('delProfile').onclick = () => {
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
   state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value;
-  { const v = parseFloat(String($('ringVal').value).replace(',', '.')); state.ring = { on: $('ringOn').checked, value: v > 0 ? v : state.ring.value, unit: $('ringUnit').value }; }
   state.lamps = { on: $('lampsOn').checked, diameter: Math.min(1000, Math.max(100, +$('lampDia').value || 300)) };
   state.googleKey = $('googleKey').value.trim();
   const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];

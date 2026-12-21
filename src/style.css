@@ -124,7 +124,7 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 
 #pinBtn { right: 8px; top: calc(274px + env(safe-area-inset-top)); }
 #pinBtn.on, .pin-3d.on { background: #ff8c1a; color: #000; border-color: #ff8c1a; }
-.pin-3d { top: calc(10px + env(safe-area-inset-top)); right: 150px; }
+.pin-3d { top: calc(10px + env(safe-area-inset-top)); left: 190px; }
 .pin-colors { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 .pin-colors label { width: 36px; height: 36px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
 .pin-colors input { display: none; }
@@ -133,3 +133,6 @@ legend input { width: 20px; height: 20px; vertical-align: middle; }
 .pin-icon .dot { width: 16px; height: 16px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 2px solid #000; }
 .pin-icon .lbl { margin-top: 2px; background: rgba(17,22,28,.85); color: #fff; font-size: 12px; padding: 1px 5px; border-radius: 6px; white-space: nowrap; }
 button.danger { background: #5a1d20; border-color: #e5484d; color: #fff; }
+#ringBtn { right: 8px; top: calc(326px + env(safe-area-inset-top)); }
+#ringBtn.on, .ring-3d.on { background: #ff3df5; color: #000; border-color: #ff3df5; }
+.ring-3d { top: calc(10px + env(safe-area-inset-top)); left: 128px; }

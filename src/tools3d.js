@@ -126,8 +126,12 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
     }
   };
   drawPins();
+  const rBtn = document.createElement('button'); rBtn.className = 'fab ring-3d'; rBtn.title = 'Cercle autour de la DZ'; el.appendChild(rBtn);
+  const updR = () => { rBtn.textContent = '⭕'; rBtn.classList.toggle('on', !!pinHooks.ring()); };
+  updR();
+  rBtn.onclick = (e) => { e.stopPropagation(); pinHooks.editRing().then(() => { drawPins(); updR(); }); };
   let pinning = false;
-  const pBtn = document.createElement('button'); pBtn.className = 'fab pin-3d'; pBtn.textContent = '📍 Épingle'; el.appendChild(pBtn);
+  const pBtn = document.createElement('button'); pBtn.className = 'fab pin-3d'; pBtn.title = 'Épingle'; pBtn.textContent = '📍'; el.appendChild(pBtn);
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   let downAt = null, lastPt = null, total = 0, measuring = false;
   const info = document.createElement('div'); info.className = 'measure-info'; info.hidden = true; stack.appendChild(info);
@@ -135,7 +139,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
   const disposeObj = (o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); };
   const clearAll = () => { measures.children.slice().forEach((o) => { measures.remove(o); disposeObj(o); }); lastPt = null; total = 0; info.hidden = true; };
   pBtn.onclick = (e) => {
-    e.stopPropagation(); pinning = !pinning; pBtn.classList.toggle('on', pinning); pBtn.textContent = pinning ? '✕ Fin épingles' : '📍 Épingle';
+    e.stopPropagation(); pinning = !pinning; pBtn.classList.toggle('on', pinning); pBtn.textContent = pinning ? '✕ 📍' : '📍';
     if (pinning && measuring) mBtn.onclick(e);
     if (pinning) { info.innerHTML = 'Touchez l\'endroit où planter l\'épingle (ou une épingle pour la modifier).'; info.hidden = false; } else info.hidden = true;
   };
