@@ -804,7 +804,7 @@ let infil = null; // { lat, lon, radius, half, grid, lines, vis, field, routes, 
 let infObsLL = null; // observateur placé (gardé d'une DZ à l'autre)
 let infStartLL = null;
 const ROUTE_COLORS = ['#3b8eea', '#b05cff', '#00c2a8'];
-const infPrefs = () => ({ eyeH: 2, onGround: false, H: 20, radius: 2000, obs: 'dz', start: 'auto', ...(state.infil || {}) });
+const infPrefs = () => ({ eyeH: 2, onGround: false, H: 20, radius: 2000, obs: 'dz', start: 'auto', move: 5, thin: 8, ...(state.infil || {}) });
 const fmtAz = (a) => String(Math.round(((a % 360) + 360) % 360)).padStart(3, '0');
 
 function infCenter() {
@@ -816,7 +816,7 @@ function openInfilDlg() {
   $('infilCenter').textContent = `Centré sur ${c.label}.`;
   const keep = $('infObs').querySelector('option[value=keep]'); keep.disabled = !infObsLL; keep.hidden = !infObsLL;
   $('infObs').value = p.obs === 'keep' && !infObsLL ? 'dz' : p.obs;
-  $('infEye').value = p.eyeH; $('infGround').checked = !!p.onGround; $('infH').value = p.H; $('infR').value = p.radius; $('infStart').value = p.start;
+  $('infEye').value = p.eyeH; $('infGround').checked = !!p.onGround; $('infH').value = p.H; $('infR').value = p.radius; $('infStart').value = p.start; $('infMove').value = p.move; $('infThin').value = p.thin;
   $('infilDlg').showModal();
 }
 $('infilBtn').onclick = openInfilDlg;
@@ -824,7 +824,7 @@ $('visBtn').onclick = () => { if (infil) { infil.layerOn = !infil.layerOn; drawI
 $('infilDlg').addEventListener('close', async () => {
   const want = $('infilDlg').returnValue; if (want !== 'route' && want !== 'layer') return;
   const num = (id, d, lo, hi) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
-  const p = { eyeH: num('infEye', 2, 0, 100), onGround: $('infGround').checked, H: Math.round(num('infH', 20, 0, 500)), radius: Math.round(num('infR', 2000, 300, 4000)), obs: $('infObs').value, start: $('infStart').value };
+  const p = { eyeH: num('infEye', 2, 0, 100), onGround: $('infGround').checked, H: Math.round(num('infH', 20, 0, 500)), radius: Math.round(num('infR', 2000, 300, 4000)), obs: $('infObs').value, start: $('infStart').value, move: num('infMove', 5, 0, 30), thin: num('infThin', 8, 0, 30) };
   state.infil = p; saveState(state);
   const c = infCenter();
   if (p.obs === 'dz') infObsLL = { lat: c.lat, lng: c.lon };
@@ -865,6 +865,18 @@ async function obsSupport(ll, onGround) {
     return { z: onGround ? gr : top, above: onGround ? 0 : top - gr };
   } catch { return null; }
 }
+/**
+ * Visibilité prudente (observateur mobile de quelques mètres, masques fins ignorés), puis rapportée à
+ * l'enveloppe de vol lissée : hideF < H  <=>  vu à H mètres au-dessus des obstacles.
+ */
+function computeVis(mod, grid, ox, oy, p, support) {
+  const vis = mod.robustViewshed(grid, ox, oy, { eyeH: p.eyeH, onTop: !p.onGround, baseZ: support && support.z, move: p.move ?? 5, minWidth: p.thin ?? 8 });
+  if (!vis) return null;
+  if (!grid.env) grid.env = mod.flightEnvelope(grid, 20);
+  vis.hideF = mod.hideOverEnvelope(vis.hide, grid.mns, grid.env);
+  vis.support = support;
+  return vis;
+}
 const toLocal = (lat, lon, ll) => { const [x0, y0] = toL93(lat, lon), [x, y] = toL93(ll.lat, ll.lng); return [x - x0, y - y0]; };
 
 let infId = 0;
@@ -893,8 +905,7 @@ async function runInfil(lat, lon, p, want) {
     if (!grid.mns) grid.mns = mod.surfaceOf(grid);
     busy('Hauteur de l\'observateur…');
     const support = await obsSupport(infObsLL, p.onGround);
-    const vis = mod.viewshed(grid, ox, oy, p.eyeH, !p.onGround, support && support.z);
-    if (vis) vis.support = support;
+    const vis = computeVis(mod, grid, ox, oy, p, support);
     if (!vis) { busy(false); return toast('Observateur hors du relief disponible.'); }
     infil = { lat, lon, radius: p.radius, half, grid, lines, vis, obs: [ox, oy], p, H: p.H, routes: null, layerOn: want === 'layer' || !!(infil && infil.layerOn), want, sel: null, mod };
     if (want === 'route') { busy('Recherche des cheminements masqués…'); await new Promise((r) => setTimeout(r, 30)); computeRoutes(); }
@@ -912,17 +923,18 @@ async function runInfil(lat, lon, p, want) {
 function computeRoutes() {
   const f = infil, m = f.mod, g = f.grid;
   if (!f.mask) f.mask = m.lineMask(g, f.lines);
-  const field = m.costField(g, f.vis.hide, f.H, [0, 0], { maxR: f.radius, mask: f.mask });
+  const hide = f.vis.hideF, opts = { maxR: f.radius, mask: f.mask };
   let routes;
   if (infStartLL) {
     const [sx, sy] = toLocal(f.lat, f.lon, infStartLL);
     if (Math.hypot(sx, sy) > f.radius) { toast('Départ hors du rayon d\'étude : directions automatiques à la place.'); infStartLL = null; }
     else {
       const k = Math.floor((g.half - sy) / g.res) * g.n + Math.floor((sx + g.half) / g.res);
-      const r = m.tracePath(g, field, f.vis.hide, k); routes = r ? [{ ...r, fromAz: Math.atan2(sx, sy) * 180 / Math.PI }] : [];
+      const field = m.costField(g, hide, f.H, [0, 0], opts);
+      const r = m.tracePath(g, field, hide, k, f.mask); routes = r ? [{ ...r, fromAz: Math.atan2(sx, sy) * 180 / Math.PI }] : [];
     }
   }
-  if (!routes) routes = m.autoRoutes(g, field, f.vis.hide, f.radius - 2 * g.res, 3);
+  if (!routes) routes = m.autoRoutes(g, hide, f.H, f.radius - 2 * g.res, 3, opts);
   for (const r of routes) r.crossings = m.lineCrossings(r.pts, f.lines);
   f.routes = routes; f.sel = null;
 }
@@ -935,7 +947,7 @@ function visOverlay(f) {
   // transformation affine lat/lon -> Lambert-93 (exacte à quelques cm sur quelques km)
   const p0 = toL93(S, W), pE = toL93(S, E), pN = toL93(N, W);
   const size = Math.min(1000, g.n), cv = document.createElement('canvas'); cv.width = cv.height = size;
-  const ctx = cv.getContext('2d'), img = ctx.createImageData(size, size), px = img.data, hide = f.vis.hide, H = f.H;
+  const ctx = cv.getContext('2d'), img = ctx.createImageData(size, size), px = img.data, hide = f.vis.hideF, H = f.H;
   for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
     const u = (c + 0.5) / size, v = 1 - (r + 0.5) / size;
     const X = p0[0] + u * (pE[0] - p0[0]) + v * (pN[0] - p0[0]) - cx, Y = p0[1] + u * (pE[1] - p0[1]) + v * (pN[1] - p0[1]) - cy;
@@ -985,8 +997,8 @@ async function moveObserver(llNew) {
   if (Math.abs(ox) > f.half - f.grid.res || Math.abs(oy) > f.half - f.grid.res) { toast('Observateur hors de la zone d\'étude.'); drawInfil(); return; }
   busy('Calcul de l\'intervisibilité…'); await new Promise((r) => setTimeout(r, 30));
   const support = await obsSupport(llNew, f.p.onGround);
-  const vis = f.mod.viewshed(f.grid, ox, oy, f.p.eyeH, !f.p.onGround, support && support.z);
-  if (vis) { vis.support = support; f.vis = vis; f.obs = [ox, oy]; if (f.routes) computeRoutes(); }
+  const vis = computeVis(f.mod, f.grid, ox, oy, f.p, support);
+  if (vis) { f.vis = vis; f.obs = [ox, oy]; if (f.routes) computeRoutes(); }
   busy(false); drawInfil(); showInfilPanel();
 }
 function selectRoute(k) { if (!infil) return; infil.sel = infil.sel === k ? null : k; drawInfil(); showInfilPanel(); }
@@ -995,13 +1007,13 @@ function showInfilPanel() {
   const f = infil; if (!f) return;
   const g = f.grid, R2 = f.radius * f.radius;
   let seen = 0, tot = 0;
-  for (let k = 0; k < g.n * g.n; k++) { const x = -g.half + ((k % g.n) + 0.5) * g.res, y = g.half - (Math.floor(k / g.n) + 0.5) * g.res; if (x * x + y * y > R2) continue; tot++; if (f.vis.hide[k] < f.H) seen++; }
+  for (let k = 0; k < g.n * g.n; k++) { const x = -g.half + ((k % g.n) + 0.5) * g.res, y = g.half - (Math.floor(k / g.n) + 0.5) * g.res; if (x * x + y * y > R2) continue; tot++; if (f.vis.hideF[k] < f.H) seen++; }
   $('sheet').hidden = false; $('sheet').classList.remove('collapsed'); document.body.classList.add('sheet-open'); $('sheetBtns').hidden = true;
   $('verdict').className = 'infil'; $('verdict').textContent = f.routes ? 'INFILTRATION' : 'INTERVISIBILITÉ';
   const od = Math.hypot(...f.obs);
   const sup = f.vis.support, perch = sup && sup.above > 0.5 ? ` perché à ${sup.above.toFixed(1)} m` : '';
-  $('coordTxt').textContent = `observateur${perch} ${od < 5 ? 'sur la DZ' : `à ${fmtDist(od)} au ${fmtAz(Math.atan2(f.obs[0], f.obs[1]) * 180 / Math.PI)}°`} · vol ${f.H} m/LiDAR`;
-  let html = `<div class="infRow">Hauteur de vol <input type="number" id="infHq" min="0" max="500" step="1" value="${f.H}" inputmode="numeric"/> m au-dessus du LiDAR <button type="button" id="infHgo">Recalculer</button></div>`;
+  $('coordTxt').textContent = `observateur${perch} ${od < 5 ? 'sur la DZ' : `à ${fmtDist(od)} au ${fmtAz(Math.atan2(f.obs[0], f.obs[1]) * 180 / Math.PI)}°`} · vol ${f.H} m/obstacles`;
+  let html = `<div class="infRow">Hauteur de vol <input type="number" id="infHq" min="0" max="500" step="1" value="${f.H}" inputmode="numeric"/> m au-dessus des obstacles <button type="button" id="infHgo">Recalculer</button></div>`;
   html += `<label class="fmtchk"><input type="checkbox" id="infLayerOn" ${f.layerOn ? 'checked' : ''}/> Calque d'intervisibilité (rouge = vu à ${f.H} m) · ${Math.round(100 * seen / Math.max(1, tot))} % du rayon vu</label>`;
   html += '<div class="infBtns">'
     + '<button type="button" id="inf3d" class="primary">🛩 Vue 3D</button>'
@@ -1018,10 +1030,12 @@ function showInfilPanel() {
       if (r.revealAt > 0) bits.push(`<b>dévoilé à ${fmtDist(r.revealAt)} de la DZ</b>` + (r.finalExposed < r.revealAt - 20 ? ` (puis à découvert sur les ${fmtDist(r.finalExposed)} finaux)` : ''));
       bits.push(`arrivée cap ${fmtAz(r.arrival)}°`);
       const cr = r.crossings.length ? `<br><span class="warn">⚡ ${r.crossings.length} ligne${r.crossings.length > 1 ? 's' : ''} croisée${r.crossings.length > 1 ? 's' : ''} : ${r.crossings.map((c) => `${c.kind} à ${fmtDist(c.toDz)}`).join(', ')} de la DZ</span>` : '<br><span class="small">aucune ligne connue croisée</span>';
-      return `<li data-k="${k}" class="${f.sel === k ? 'sel' : ''}"><span class="num" style="background:${ROUTE_COLORS[k % 3]}">${k + 1}</span><span class="nm">${bits.join(' · ')}${cr}</span></li>`;
+      // carnet de route (itinéraire sélectionné) : une ligne par branche droite, du départ vers la DZ
+      const log = f.sel === k && r.legs ? '<ol class="infLog">' + r.legs.map((l) => `<li>cap <b>${fmtAz(l.heading)}°</b> · ${fmtDist(l.length)} · ${l.seen < 1 ? '<span class="ok">masqué</span>' : l.seen > l.length - 1 ? '<span class="bad">vu</span>' : `<span class="warn">vu sur ${fmtDist(l.seen)}</span>`} <span class="small">(à ${fmtDist(l.toDzStart)} de la DZ)</span></li>`).join('') + '<li>DZ</li></ol>' : (r.legs ? `<br><span class="small">${r.legs.length} branche${r.legs.length > 1 ? 's' : ''} droite${r.legs.length > 1 ? 's' : ''} · touchez pour le carnet de route</span>` : '');
+      return `<li data-k="${k}" class="${f.sel === k ? 'sel' : ''}"><span class="num" style="background:${ROUTE_COLORS[k % 3]}">${k + 1}</span><span class="nm">${bits.join(' · ')}${cr}${log}</span></li>`;
     }).join('') + '</ul>';
   }
-  html += `<p class="small">Rouge pointillé = vu par l'observateur (yeux à ${f.p.eyeH} m au-dessus de ${f.p.onGround ? 'son sol' : 'son appui'}). Masques : relief, bâtiments et arbres du LiDAR (feuillage compté opaque), maille ${g.res} m, ${esc(g.source || '')}. Les câbles ne sont pas dans le LiDAR : vérifiez les lignes ⚡. Aide à la préparation, reconnaissance obligatoire.</p>`;
+  html += `<p class="small">Rouge pointillé = vu par l'observateur (yeux à ${f.p.eyeH} m au-dessus de ${f.p.onGround ? 'son sol' : 'son appui'}). Masques : relief, bâtiments et arbres du LiDAR (feuillage compté opaque) ; masques de moins de ${f.p.thin ?? 8} m de large ignorés, observateur mobile sur ${f.p.move ?? 5} m ; maille ${g.res} m, ${esc(g.source || '')}. Les câbles ne sont pas dans le LiDAR : vérifiez les lignes ⚡. Aide à la préparation, reconnaissance obligatoire.</p>`;
   $('details').innerHTML = html;
   const reH = async () => {
     const v = Math.round(parseFloat($('infHq').value)); if (!Number.isFinite(v)) return;
