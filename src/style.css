@@ -136,3 +136,8 @@ button.danger { background: #5a1d20; border-color: #e5484d; color: #fff; }
 #ringBtn { right: 8px; top: calc(326px + env(safe-area-inset-top)); }
 #ringBtn.on, .ring-3d.on { background: #ff3df5; color: #000; border-color: #ff3df5; }
 .ring-3d { top: calc(10px + env(safe-area-inset-top)); left: 128px; }
+.infLog { margin: 6px 0 2px; padding-left: 22px; font-size: 13px; }
+.infLog li { padding: 2px 0; }
+.sheet-3d { bottom: calc(66px + env(safe-area-inset-bottom)); left: 10px; min-height: 38px; padding: 6px 10px; }
+.sheet-3d.on { background: #e5484d; border-color: #e5484d; color: #fff; }
+#infList .infLog li { display: list-item; border: none; padding: 2px 0; background: none; }

@@ -153,7 +153,13 @@
         <span><input type="number" id="infEye" min="0" max="100" step="0.5" inputmode="decimal" /> m</span>
       </label>
       <label class="fmtchk"><input type="checkbox" id="infGround" /> Observateur au sol, même sous un arbre ou au pied d'un mur (sinon : posé sur le point haut du LiDAR, toit ou muret)</label>
-      <label class="row">Hauteur de vol au-dessus du LiDAR (sol, arbres, toits)
+      <label class="row">Il peut se déplacer de
+        <span><input type="number" id="infMove" min="0" max="30" step="1" inputmode="numeric" /> m</span>
+      </label>
+      <label class="row">Ignorer les masques plus étroits que (arbre isolé, poteau)
+        <span><input type="number" id="infThin" min="0" max="30" step="1" inputmode="numeric" /> m</span>
+      </label>
+      <label class="row">Hauteur de vol au-dessus des obstacles (arbres, toits, lissés sur 20 m)
         <span><input type="number" id="infH" min="0" max="500" step="1" inputmode="numeric" /> m</span>
       </label>
       <label class="row">Rayon d'étude autour de la DZ
