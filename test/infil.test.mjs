@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { viewshed, costField, autoRoutes, tracePath, lineCrossings, lineMask } from '../src/infil.js';
+import { viewshed, robustViewshed, openSurface, flightEnvelope, hideOverEnvelope, surfaceOf, costField, autoRoutes, tracePath, lineCrossings, lineMask } from '../src/infil.js';
 
 function grid(f, fh = () => 0, half = 400, res = 4) {
   const n = Math.round(2 * half / res), mnt = new Float32Array(n * n), mnh = new Float32Array(n * n);
@@ -31,19 +31,45 @@ const f = costField(g, v.hide, 15, [0, 0], { maxR: 380 });
 // départ à l'est, caché derrière le mur : le chemin reste derrière le mur, évite la brèche et n'est vu qu'en le franchissant
 const k = Math.floor((g.half - 100) / g.res) * g.n + Math.floor((350 + g.half) / g.res);
 const r = tracePath(g, f, v.hide, k);
+assert.ok(r.legs.length <= 6, 'branches droites, pas d\'escalier : ' + r.legs.length);
+for (const l of r.legs) assert.ok(l.heading >= 0 && l.heading < 360 && l.length > 0);
 assert.ok(r && r.length > 340, 'longueur ' + (r && r.length));
 assert.ok(r.revealAt < 175, 'vu seulement près de la DZ : ' + r.revealAt);
 const direct = 350 * 1; // une ligne droite serait vue sur toute la longueur
 assert.ok(r.exposed < direct * 0.75, 'exposition ' + r.exposed);
 
 // propositions automatiques : plusieurs directions, séparées
-const routes = autoRoutes(g, f, v.hide, 360, 3);
+const routes = autoRoutes(g, v.hide, 15, 360, 3, { maxR: 380 });
 assert.ok(routes.length >= 2, 'routes ' + routes.length);
 for (let a = 0; a < routes.length; a++) for (let b = a + 1; b < routes.length; b++) {
   const d = Math.abs(routes[a].fromAz - routes[b].fromAz) % 360; assert.ok(Math.min(d, 360 - d) >= 50);
 }
 // la meilleure arrive par derrière le mur (est) : elle n'est vue qu'à la fin
 assert.ok(routes[0].revealAt <= routes[routes.length - 1].revealAt + 1);
+
+// arbre fin isolé (1 cellule) entre l'observateur et la cible : ignoré par la visibilité prudente ; un bois large masque toujours
+const tree = (x, y) => (Math.abs(x - 102) < 1 && Math.abs(y - 2) < 1 ? 20 : 0); // une seule cellule de 4 m
+g = grid(() => 100, tree);
+assert.ok(at(g, viewshed(g, 0, 0, 2).hide, 202, 2) > 10, 'sans prudence, l\'arbre masque');
+let rv = robustViewshed(g, 0, 0, { eyeH: 2, move: 5, minWidth: 8 });
+assert.ok(at(g, rv.hide, 202, 2) < 0, 'arbre fin ignoré : ' + at(g, rv.hide, 202, 2));
+const wood = (x, y) => (x > 100 && x < 160 ? 20 : 0);
+g = grid(() => 100, wood);
+rv = robustViewshed(g, 0, 0, { eyeH: 2, move: 5, minWidth: 8 });
+assert.ok(at(g, rv.hide, 250, 0) > 15, 'bois large : masque ' + at(g, rv.hide, 250, 0));
+// un pas de côté de 5 m révèle ce qui était juste caché par le coin d'un mur
+const corner = (x, y) => (x > 50 && x < 70 && y > 2 && y < 60 ? 30 : 0);
+g = grid(() => 100, corner);
+const strict = at(g, viewshed(g, 0, 0, 2).hide, 302, 30), prud = at(g, robustViewshed(g, 0, 0, { move: 5, minWidth: 0 }).hide, 302, 30);
+assert.ok(strict > 10 && prud < 0, `coin de mur : strict ${strict}, prudent ${prud}`);
+
+// enveloppe de vol : jamais sous le sursol, lisse au-dessus d'un arbre isolé
+g = grid(() => 100, tree); g.mns = surfaceOf(g);
+const env = flightEnvelope(g, 20);
+for (let q = 0; q < env.length; q++) assert.ok(env[q] >= g.mns[q] - 1e-3);
+assert.ok(at(g, env, 114, 2) > 108, 'enveloppe élargie autour de l\'arbre');
+const he = hideOverEnvelope(new Float32Array(env.length).fill(5), g.mns, env);
+assert.ok(at(g, he, 102, 2) <= 5 && at(g, he, 300, 300) === 5);
 
 // croisement de ligne
 const cr = lineCrossings([[0, -100], [0, 100]], [{ pts: [[-50, 20], [50, 20]], kind: 'HTA', src: 't' }]);
@@ -53,6 +79,6 @@ assert.equal(lineMask(g, [{ pts: [[-50, 20], [50, 20]] }]).reduce((s, x) => s + 
 // performance : 800 × 800 cellules en un temps raisonnable
 g = grid((x, y) => 100 + 20 * Math.sin(x / 90) * Math.cos(y / 120), (x, y) => ((x * 7 + y * 13) % 97 > 80 ? 12 : 0), 1600, 4);
 let t0 = performance.now(); v = viewshed(g, 300, -200, 2); const tv = performance.now() - t0;
-t0 = performance.now(); const f2 = costField(g, v.hide, 20, [0, 0], { maxR: 1580 }); const tc = performance.now() - t0;
-t0 = performance.now(); const rr = autoRoutes(g, f2, v.hide, 1500, 3); const ta = performance.now() - t0;
-console.log(`infil ok · 800² : visibilité ${tv.toFixed(0)} ms, coûts ${tc.toFixed(0)} ms, ${rr.length} itinéraires ${ta.toFixed(0)} ms`);
+t0 = performance.now(); g.mns = surfaceOf(g); v = robustViewshed(g, 300, -200, {}); const tr = performance.now() - t0;
+t0 = performance.now(); const rr = autoRoutes(g, v.hide, 20, 1500, 3, { maxR: 1580 }); const ta = performance.now() - t0;
+console.log(`infil ok · 800² : visibilité ${tv.toFixed(0)} ms, prudente ${tr.toFixed(0)} ms, ${rr.length} itinéraires ${ta.toFixed(0)} ms (branches ${rr.map((r) => r.legs.length).join('/')})`);

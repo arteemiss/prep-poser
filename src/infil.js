@@ -29,8 +29,8 @@ export function surfaceOf(g) {
  * eyeH : hauteur des yeux au-dessus du sol (ou du sursol si onTop). baseZ : altitude du point d'appui si connue.
  * Renvoie { hide: Float32Array, obsZ } ou null si l'observateur est hors de la grille.
  */
-export function viewshed(g, ox, oy, eyeH = 2, onTop = false, baseZ = null) {
-  const n = g.n, res = g.res, mns = g.mns || surfaceOf(g);
+export function viewshed(g, ox, oy, eyeH = 2, onTop = false, baseZ = null, block = null) {
+  const n = g.n, res = g.res, mns = g.mns || surfaceOf(g), blk = block || mns; // blk : surface qui masque (peut être « ouverte »)
   const ko = idxOf(g, ox, oy); if (ko < 0) return null;
   let base = Number.isFinite(baseZ) ? baseZ : onTop ? mns[ko] : g.mnt[ko]; // baseZ : altitude mesurée finement sous l'observateur
   if (!Number.isFinite(base)) base = g.mnt[ko];
@@ -51,14 +51,95 @@ export function viewshed(g, ox, oy, eyeH = 2, onTop = false, baseZ = null) {
       const k = i * n + j; if (k === ko) continue;
       const s = mns[k];
       if (!Number.isFinite(s)) { hide[k] = -Infinity; continue; } // inconnu : considéré comme vu (prudence)
-      const se = s - d * d * curv;
+      const drop = d * d * curv, se = s - drop;
       const h = obsZ + maxTan * d - se;
       if (h < hide[k]) hide[k] = h;
-      const tn = (se - obsZ) / d; if (tn > maxTan) maxTan = tn;
+      const b = Number.isFinite(blk[k]) ? blk[k] - drop : se;
+      const tn = (b - obsZ) / d; if (tn > maxTan) maxTan = tn;
     }
   }
   for (let k = 0; k < hide.length; k++) if (hide[k] === Infinity) hide[k] = -Infinity; // jamais atteinte : vue (prudence)
   return { hide, obsZ };
+}
+
+/**
+ * Enveloppe de vol : sursol (MNS) élargi de `radius` mètres (max glissant) puis lissé (moyenne glissante).
+ * Un hélico tient une hauteur au-dessus de cette enveloppe, sans monter et descendre sur chaque arbre ou toit.
+ */
+export function flightEnvelope(g, radius = 20) {
+  const n = g.n, mns = g.mns || surfaceOf(g), w = Math.max(1, Math.round(radius / g.res));
+  const src = new Float32Array(n * n);
+  for (let k = 0; k < n * n; k++) src[k] = Number.isFinite(mns[k]) ? mns[k] : (Number.isFinite(g.mnt[k]) ? g.mnt[k] : 0);
+  const pass = (a, horiz, op) => { // filtre 1D séparable (max ou moyenne) sur ±w cellules
+    const out = new Float32Array(n * n);
+    for (let r = 0; r < n; r++) {
+      const at = (c) => (horiz ? a[r * n + c] : a[c * n + r]);
+      if (op === 'max') {
+        for (let c = 0; c < n; c++) { let m = -Infinity; for (let q = Math.max(0, c - w); q <= Math.min(n - 1, c + w); q++) { const v = at(q); if (v > m) m = v; } out[horiz ? r * n + c : c * n + r] = m; }
+      } else {
+        let sum = 0, cnt = 0;
+        for (let q = 0; q <= Math.min(n - 1, w); q++) { sum += at(q); cnt++; }
+        for (let c = 0; c < n; c++) {
+          out[horiz ? r * n + c : c * n + r] = sum / cnt;
+          const add = c + w + 1, rem = c - w; if (add < n) { sum += at(add); cnt++; } if (rem >= 0) { sum -= at(rem); cnt--; }
+        }
+      }
+    }
+    return out;
+  };
+  const env = pass(pass(pass(pass(src, true, 'max'), false, 'max'), true, 'mean'), false, 'mean');
+  for (let k = 0; k < n * n; k++) if (env[k] < src[k]) env[k] = src[k];
+  return env;
+}
+
+/** Hauteur de masquage rapportée à l'enveloppe de vol : vu à la hauteur H au-dessus de l'enveloppe si H > valeur. */
+export function hideOverEnvelope(hide, mns, env) {
+  const out = new Float32Array(hide.length);
+  for (let k = 0; k < hide.length; k++) out[k] = Number.isFinite(mns[k]) ? hide[k] + mns[k] - env[k] : hide[k];
+  return out;
+}
+
+/**
+ * Surface « ouverte » : les obstacles plus étroits que `width` mètres (arbre isolé, poteau, cheminée)
+ * disparaissent, les bois, haies épaisses, bâtiments et le relief restent (min glissant puis max glissant).
+ */
+export function openSurface(g, mns, width = 8) {
+  const n = g.n, w = Math.floor(width / 2 / g.res); if (w < 1) return mns;
+  const filt = (a, horiz, isMax) => {
+    const out = new Float32Array(n * n);
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      let m = isMax ? -Infinity : Infinity;
+      for (let q = Math.max(0, c - w); q <= Math.min(n - 1, c + w); q++) {
+        const v = horiz ? a[r * n + q] : a[q * n + r]; if (!Number.isFinite(v)) continue;
+        if (isMax ? v > m : v < m) m = v;
+      }
+      out[horiz ? r * n + c : c * n + r] = Number.isFinite(m) ? m : NaN;
+    }
+    return out;
+  };
+  const opened = filt(filt(filt(filt(mns, true, false), false, false), true, true), false, true);
+  for (let k = 0; k < n * n; k++) if (Number.isFinite(g.mnt[k]) && !(opened[k] >= g.mnt[k])) opened[k] = g.mnt[k];
+  return opened;
+}
+
+/**
+ * Visibilité « prudente » : l'observateur peut se déplacer de `move` mètres et tourner la tête ; on est vu
+ * si on l'est depuis l'une de ces positions (centre + 6 autour). Les masques plus fins que minWidth sont ignorés.
+ */
+export function robustViewshed(g, ox, oy, o = {}) {
+  const { eyeH = 2, onTop = false, baseZ = null, move = 5, minWidth = 8 } = o;
+  const mns = g.mns || surfaceOf(g), block = minWidth > 0 ? openSurface(g, mns, minWidth) : mns;
+  const first = viewshed(g, ox, oy, eyeH, onTop, baseZ, block); if (!first) return null;
+  const hide = first.hide, pos = [[ox, oy]];
+  // les autres positions gardent l'altitude des yeux de l'observateur (toit, muret)
+  const nb = move > 0 ? 6 : 0;
+  for (let q = 0; q < nb; q++) {
+    const t = q * Math.PI / 3, px = ox + move * Math.sin(t), py = oy + move * Math.cos(t);
+    const v = viewshed(g, px, py, 0, false, first.obsZ, block); if (!v) continue;
+    pos.push([px, py]);
+    for (let k = 0; k < hide.length; k++) if (v.hide[k] < hide[k]) hide[k] = v.hide[k];
+  }
+  return { hide, obsZ: first.obsZ, positions: pos, block };
 }
 
 /* ---------------- Itinéraire ---------------- */
@@ -106,14 +187,14 @@ export function lineMask(g, lines) {
  */
 export function costField(g, hide, H, dz, opts = {}) {
   const n = g.n, N = n * n, res = g.res;
-  const maxR = opts.maxR || g.half, K = opts.exposeK ?? 25, linePen = opts.linePen ?? 150, lm = opts.mask || null;
+  const maxR = opts.maxR || g.half, K = opts.exposeK ?? 25, linePen = opts.linePen ?? 150, lm = opts.mask || null, extra = opts.extra || null;
   const dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
   const k0 = idxOf(g, dz[0], dz[1]); if (k0 < 0) return null;
   const fac = new Float32Array(N), inside = new Uint8Array(N);
   for (let k = 0; k < N; k++) {
     const [x, y] = xyOf(g, k), r = Math.hypot(x - dz[0], y - dz[1]);
     inside[k] = r <= maxR ? 1 : 0;
-    fac[k] = hide[k] < H ? 1 + K * (0.5 + 0.5 * Math.min(1, r / maxR)) : 1;
+    fac[k] = (hide[k] < H ? 1 + K * (0.5 + 0.5 * Math.min(1, r / maxR)) : 1) * (extra ? extra[k] : 1);
   }
   const D = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]].map(([di, dj]) => [di, dj, Math.hypot(di, dj) * res]);
   const heap = new Heap(); dist[k0] = 0; heap.push(0, k0);
@@ -131,74 +212,150 @@ export function costField(g, hide, H, dz, opts = {}) {
   return { dist, prev, k0, H, maxR };
 }
 
-/** Simplification Douglas-Peucker. */
-function simplify(pts, tol) {
-  if (pts.length < 3) return pts.slice();
-  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
-  const st = [[0, pts.length - 1]];
-  while (st.length) {
-    const [a, b] = st.pop(); let md = 0, mi = -1;
-    const [ax, ay] = pts[a], [bx, by] = pts[b], L = Math.hypot(bx - ax, by - ay) || 1e-9;
-    for (let k = a + 1; k < b; k++) { const d = Math.abs((bx - ax) * (ay - pts[k][1]) - (ax - pts[k][0]) * (by - ay)) / L; if (d > md) { md = d; mi = k; } }
-    if (md > tol) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
-  }
-  return pts.filter((_, k) => keep[k]);
+/** Cellules (uniques) traversées par le segment [a, b]. */
+function segCells(g, a, b) {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), ns = Math.max(1, Math.ceil(L / (g.res * 0.5))), out = [];
+  let prev = -2;
+  for (let s = 0; s <= ns; s++) { const k = idxOf(g, a[0] + (b[0] - a[0]) * s / ns, a[1] + (b[1] - a[1]) * s / ns); if (k !== prev) { out.push(k); prev = k; } }
+  return out;
 }
 
-/** Chemin du point (cellule k) jusqu'à la DZ, avec statistiques d'exposition. */
-export function tracePath(g, field, hide, kStart) {
+/**
+ * Tire le chemin de la grille en branches droites (« ficelle tendue ») : une branche n'est acceptée que si elle
+ * n'expose pas plus de cellules et ne coupe pas plus de lignes que le chemin brut qu'elle remplace.
+ */
+export function pullString(g, cells, seenOf, mask) {
+  const pts = cells.map((k) => xyOf(g, k)), N = cells.length;
+  const seenPre = [0], linePre = [0];
+  for (let q = 0; q < N; q++) { seenPre.push(seenPre[q] + (seenOf(cells[q]) ? 1 : 0)); linePre.push(linePre[q] + (mask && mask[cells[q]] ? 1 : 0)); }
+  const ok = (i, j) => {
+    const sc = segCells(g, pts[i], pts[j]); let se = 0, li = 0;
+    for (const k of sc) { if (k < 0) return false; if (seenOf(k)) se++; if (mask && mask[k]) li++; }
+    // tolérance : l'échantillonnage du segment est plus fin que les pas en diagonale de la grille
+    return se <= (seenPre[j + 1] - seenPre[i]) * 1.15 + 1 && li <= linePre[j + 1] - linePre[i];
+  };
+  const keep = [0]; let i = 0;
+  while (i < N - 1) {
+    // recherche exponentielle puis dichotomique du point le plus lointain joignable en ligne droite
+    let good = i + 1, step = 1;
+    for (;;) {
+      const j = Math.min(N - 1, i + step * 2); if (j <= good) break;
+      if (ok(i, j)) { good = j; step *= 2; if (j === N - 1) break; continue; }
+      let lo = good, hi = j;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ok(i, mid)) lo = mid; else hi = mid; }
+      good = lo; break;
+    }
+    keep.push(good); i = good;
+  }
+  // supprime les points tournants presque alignés (< 8°)
+  let w = keep.map((q) => pts[q]);
+  // 2e passe : retire un point tournant si le raccourci n'expose pas plus (petites branches tolérées un peu plus)
+  const cnt = (p1, p2) => { let se = 0, li = 0, bad = false; for (const k of segCells(g, p1, p2)) { if (k < 0) { bad = true; break; } if (seenOf(k)) se++; if (mask && mask[k]) li++; } return { se, li, bad }; };
+  for (let changed = true; changed && w.length > 2;) {
+    changed = false;
+    let bestQ = -1, bestLen = Infinity;
+    for (let q = 1; q < w.length - 1; q++) {
+      const A = cnt(w[q - 1], w[q]), B = cnt(w[q], w[q + 1]), C = cnt(w[q - 1], w[q + 1]); if (C.bad) continue;
+      const shortLeg = Math.min(Math.hypot(w[q][0] - w[q - 1][0], w[q][1] - w[q - 1][1]), Math.hypot(w[q + 1][0] - w[q][0], w[q + 1][1] - w[q][1]));
+      const tol = shortLeg < 60 ? 3 : 1;
+      if (C.se <= (A.se + B.se) * 1.05 + tol && C.li <= A.li + B.li && shortLeg < bestLen) { bestQ = q; bestLen = shortLeg; }
+    }
+    if (bestQ > 0) { w.splice(bestQ, 1); changed = true; }
+  }
+  for (let changed = true; changed && w.length > 2;) {
+    changed = false;
+    for (let q = 1; q < w.length - 1; q++) {
+      const a1 = Math.atan2(w[q][0] - w[q - 1][0], w[q][1] - w[q - 1][1]), a2 = Math.atan2(w[q + 1][0] - w[q][0], w[q + 1][1] - w[q][1]);
+      let d = Math.abs(a1 - a2) * 180 / Math.PI; if (d > 180) d = 360 - d;
+      if (d < 8) { w.splice(q, 1); changed = true; break; }
+    }
+  }
+  return w;
+}
+
+/** Profil le long d'une polyligne (du départ vers la DZ) : tronçons vus/masqués, branches, statistiques. */
+export function profileAlong(g, wps, seenOf) {
+  const samples = []; let total = 0;
+  const legs = [];
+  for (let q = 1; q < wps.length; q++) {
+    const [ax, ay] = wps[q - 1], [bx, by] = wps[q], L = Math.hypot(bx - ax, by - ay), ns = Math.max(1, Math.ceil(L / g.res));
+    let seenLen = 0;
+    for (let s = q === 1 ? 0 : 1; s <= ns; s++) {
+      const x = ax + (bx - ax) * s / ns, y = ay + (by - ay) * s / ns, k = idxOf(g, x, y), sn = k >= 0 && seenOf(k);
+      if (samples.length) { const p = samples[samples.length - 1], dl = Math.hypot(x - p.x, y - p.y); total += dl; if (sn || p.seen) seenLen += dl * ((sn ? 0.5 : 0) + (p.seen ? 0.5 : 0)); }
+      samples.push({ x, y, seen: sn, cum: total });
+    }
+    legs.push({ from: wps[q - 1], to: wps[q], length: L, heading: (Math.atan2(bx - ax, by - ay) * 180 / Math.PI + 360) % 360, seen: seenLen });
+  }
+  let exposed = 0; for (const l of legs) exposed += l.seen;
+  const first = samples.findIndex((p) => p.seen);
+  const revealAt = first < 0 ? 0 : total - samples[first].cum;
+  let lh = samples.length - 1; while (lh >= 0 && samples[lh].seen) lh--;
+  const finalExposed = lh < 0 ? total : total - samples[lh].cum;
+  const runs = []; let cur = null;
+  for (const p of samples) {
+    if (!cur || cur.seen !== p.seen) { const st = cur ? [cur.pts[cur.pts.length - 1]] : []; cur = { seen: p.seen, pts: st }; runs.push(cur); }
+    cur.pts.push([p.x, p.y]);
+  }
+  let toDz = total; for (const l of legs) { l.toDzStart = toDz; toDz -= l.length; }
+  const last = legs[legs.length - 1];
+  return { pts: wps, legs, runs, length: total, exposed, revealAt, finalExposed, arrival: last ? last.heading : 0, start: wps[0] };
+}
+
+/** Chemin du point (cellule k) jusqu'à la DZ : branches droites + statistiques d'exposition. */
+export function tracePath(g, field, hide, kStart, mask = null) {
   const { prev, k0, H } = field;
   if (!Number.isFinite(field.dist[kStart])) return null;
   const cells = []; for (let k = kStart; k >= 0; k = k === k0 ? -1 : prev[k]) cells.push(k);
   if (cells[cells.length - 1] !== k0) return null;
-  const pts = cells.map((k) => xyOf(g, k)), seen = cells.map((k) => hide[k] < H);
-  let total = 0; const cum = [0];
-  for (let q = 1; q < pts.length; q++) { total += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]); cum.push(total); }
-  let exposed = 0;
-  for (let q = 1; q < pts.length; q++) if (seen[q] || seen[q - 1]) exposed += (cum[q] - cum[q - 1]) * ((seen[q] ? 0.5 : 0) + (seen[q - 1] ? 0.5 : 0));
-  const first = seen.indexOf(true);
-  const revealAt = first < 0 ? 0 : total - cum[first]; // distance restante jusqu'à la DZ quand on est vu pour la 1re fois
-  let lastHidden = seen.length - 1; while (lastHidden >= 0 && seen[lastHidden]) lastHidden--;
-  const finalExposed = lastHidden < 0 ? total : total - cum[lastHidden]; // exposé sans interruption jusqu'à la DZ
-  // tronçons masqué / vu, simplifiés séparément
-  const runs = []; let cur = null;
-  for (let q = 0; q < pts.length; q++) {
-    if (!cur || cur.seen !== seen[q]) { const p = cur ? [cur.pts[cur.pts.length - 1]] : []; cur = { seen: seen[q], pts: p }; runs.push(cur); }
-    cur.pts.push(pts[q]);
-  }
-  for (const r of runs) r.pts = simplify(r.pts, g.res * 1.2);
-  // cap d'arrivée sur les 150 derniers mètres
-  let qa = pts.length - 1; while (qa > 0 && total - cum[qa] < 150) qa--;
-  const [ax, ay] = pts[qa], [bx, by] = pts[pts.length - 1];
-  const arrival = (Math.atan2(bx - ax, by - ay) * 180 / Math.PI + 360) % 360;
-  return { cells, pts: simplify(pts, g.res * 1.2), runs, length: total, exposed, revealAt, finalExposed, arrival, start: pts[0], cost: field.dist[kStart] };
+  const seenOf = (k) => hide[k] < H;
+  const wps = pullString(g, cells, seenOf, mask);
+  return { ...profileAlong(g, wps, seenOf), cells, cost: field.dist[kStart] };
 }
 
 /**
- * Propositions d'itinéraires depuis le cercle de rayon startR autour de la DZ :
- * meilleur départ par secteur de 30°, puis les moins coûteux bien séparés (≥ 50°) et pas en double.
+ * Propositions d'itinéraires depuis le cercle de rayon startR autour de la DZ, vraiment différentes :
+ * après chaque itinéraire retenu, ses abords (± 60 m, hors des 300 derniers mètres) coûtent 4 fois plus
+ * pour le calcul du suivant, qui doit aussi partir à ≥ 50° des précédents.
  */
-export function autoRoutes(g, field, hide, startR, count = 3) {
-  const [dx, dy] = xyOf(g, field.k0);
-  const best = new Array(12).fill(null), nA = Math.max(72, Math.ceil(2 * Math.PI * startR / g.res));
-  for (let a = 0; a < nA; a++) {
-    const t = 2 * Math.PI * a / nA, k = idxOf(g, dx + startR * Math.sin(t), dy + startR * Math.cos(t));
-    if (k < 0 || !Number.isFinite(field.dist[k])) continue;
-    const sec = Math.floor(a * 12 / nA), c = field.dist[k];
-    if (!best[sec] || c < best[sec].c) best[sec] = { k, c, az: t * 180 / Math.PI };
-  }
-  const cand = best.filter(Boolean).sort((p, q) => p.c - q.c), out = [];
+export function autoRoutes(g, hide, H, startR, count = 3, opts = {}) {
+  const n = g.n, out = [], extra = new Float32Array(n * n).fill(1);
   const angDiff = (p, q) => { const d = Math.abs(p - q) % 360; return d > 180 ? 360 - d : d; };
-  for (const c of cand) {
-    if (out.length >= count) break;
-    if (out.some((o) => angDiff(o.az, c.az) < 50)) continue;
-    const r = tracePath(g, field, hide, c.k); if (!r) continue;
-    // même chemin qu'une proposition déjà retenue sur plus de 70 % : on l'écarte
-    const dup = out.some((o) => { const s = new Set(o.route.cells); let k = 0; for (const x of r.cells) if (s.has(x)) k++; return k > 0.7 * r.cells.length; });
-    if (dup) continue;
-    out.push({ az: c.az, route: r });
+  for (let it = 0; it < count; it++) {
+    const field = costField(g, hide, H, [0, 0], { ...opts, extra: it ? extra : null });
+    if (!field) break;
+    const nA = Math.max(72, Math.ceil(2 * Math.PI * startR / g.res)), best = new Array(12).fill(null);
+    for (let a = 0; a < nA; a++) {
+      const t = 2 * Math.PI * a / nA, az = t * 180 / Math.PI;
+      if (out.some((o) => angDiff(o.fromAz, az) < 50)) continue;
+      const k = idxOf(g, startR * Math.sin(t), startR * Math.cos(t));
+      if (k < 0 || !Number.isFinite(field.dist[k])) continue;
+      const sec = Math.floor(a * 12 / nA), c = field.dist[k];
+      if (!best[sec] || c < best[sec].c) best[sec] = { k, c, az };
+    }
+    const c = best.filter(Boolean).sort((p, q) => p.c - q.c)[0]; if (!c) break;
+    const r = tracePath(g, field, hide, c.k, opts.mask); if (!r) break;
+    out.push({ ...r, fromAz: c.az });
+    // pénalise les abords de ce tracé pour le suivant
+    const rad = Math.ceil(60 / g.res);
+    for (const p of profileSamples(r.pts, g.res * 2)) {
+      if (Math.hypot(p[0], p[1]) < 300) continue;
+      const ci = Math.floor((g.half - p[1]) / g.res), cj = Math.floor((p[0] + g.half) / g.res);
+      for (let di = -rad; di <= rad; di++) for (let dj = -rad; dj <= rad; dj++) {
+        const i = ci + di, j = cj + dj; if (i < 0 || j < 0 || i >= n || j >= n || di * di + dj * dj > rad * rad) continue;
+        extra[i * n + j] = 4;
+      }
+    }
   }
-  return out.map((o) => ({ ...o.route, fromAz: o.az }));
+  return out;
+}
+function profileSamples(pts, step) {
+  const out = [];
+  for (let q = 1; q < pts.length; q++) {
+    const [ax, ay] = pts[q - 1], [bx, by] = pts[q], ns = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
+    for (let s = 0; s <= ns; s++) out.push([ax + (bx - ax) * s / ns, ay + (by - ay) * s / ns]);
+  }
+  return out;
 }
 
 /** Croisements entre un tracé (pts du départ vers la DZ) et les lignes électriques. */

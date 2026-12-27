@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { toL93, fromL93, fmtCoords } from './geo.js';
 
 import { pinHooks } from './pinhooks.js';
+import { btn } from './icons.js';
 
 function pinMesh(pin, x, y, z) {
   const g = new THREE.Group(); const col = new THREE.Color(pin.color || '#ff8c1a');
@@ -23,7 +24,7 @@ const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 /** Étiquette texte toujours face caméra. */
 export function label(text, position, color) {
   const c = document.createElement('canvas'), ctx = c.getContext('2d'); c.width = 512; c.height = 96;
-  ctx.font = 'bold 54px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 50px B612, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.lineWidth = 10; ctx.strokeStyle = '#000a'; ctx.strokeText(text, 256, 48);
   ctx.fillStyle = '#' + color.toString(16).padStart(6, '0'); ctx.fillText(text, 256, 48);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
@@ -94,7 +95,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
   const [cx, cy] = toL93(d.lat, d.lon);
   const coordsAt = (x, y) => { const [la, lo] = fromL93(cx + x, cy + y); return fmtCoords(la, lo, formats); };
   const stack = document.createElement('div'); stack.className = 'v3d-stack'; if (stackTop) stack.style.top = stackTop; el.appendChild(stack);
-  if (showDz) { const top = document.createElement('div'); top.className = 'v3d-coords'; top.innerHTML = `<b>DZ</b> ${coordsAt(0, 0).join(' · ')}`; stack.appendChild(top); }
+  if (showDz) { const top = document.createElement('div'); top.className = 'v3d-coords'; top.innerHTML = `<b>DZ</b> ${coordsAt(0, 0).join('<br>')}`; stack.appendChild(top); }
   const measures = new THREE.Group(); scene.add(measures);
   // épingles : posées à hauteur choisie au-dessus du sol, sinon sur la surface (toit, arbre…)
   const pinsG = new THREE.Group(); scene.add(pinsG);
@@ -126,27 +127,28 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
     }
   };
   drawPins();
-  const rBtn = document.createElement('button'); rBtn.className = 'fab ring-3d'; rBtn.title = 'Cercle autour de la DZ'; el.appendChild(rBtn);
-  const updR = () => { rBtn.textContent = '⭕'; rBtn.classList.toggle('on', !!pinHooks.ring()); };
+  const rail = document.createElement('div'); rail.className = 'rail'; el.appendChild(rail); // mêmes outils que sur la carte
+  const tool = (ic, text) => { const b = document.createElement('button'); b.innerHTML = btn(ic, text); b.setAttribute('aria-label', text); rail.appendChild(b); return b; };
+  const setTool = (b, ic, text, on) => { b.innerHTML = btn(ic, text); b.setAttribute('aria-label', text); b.classList.toggle('on', on); };
+  const mBtn = tool('regle', 'Mesurer'), pBtn = tool('epingle', 'Épingle'), rBtn = tool('cercle', 'Cercle');
+  const updR = () => { const on = !!pinHooks.ring(); setTool(rBtn, 'cercle', on && pinHooks.ringLabel ? pinHooks.ringLabel() : 'Cercle', on); };
   updR();
   rBtn.onclick = (e) => { e.stopPropagation(); pinHooks.editRing().then(() => { drawPins(); updR(); }); };
   let pinning = false;
-  const pBtn = document.createElement('button'); pBtn.className = 'fab pin-3d'; pBtn.title = 'Épingle'; pBtn.textContent = '📍'; el.appendChild(pBtn);
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   let downAt = null, lastPt = null, total = 0, measuring = false;
   const info = document.createElement('div'); info.className = 'measure-info'; info.hidden = true; stack.appendChild(info);
-  const mBtn = document.createElement('button'); mBtn.className = 'fab measure-3d'; mBtn.textContent = '📏 Mesurer'; el.appendChild(mBtn);
   const disposeObj = (o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); };
   const clearAll = () => { measures.children.slice().forEach((o) => { measures.remove(o); disposeObj(o); }); lastPt = null; total = 0; info.hidden = true; };
   pBtn.onclick = (e) => {
-    e.stopPropagation(); pinning = !pinning; pBtn.classList.toggle('on', pinning); pBtn.textContent = pinning ? '✕ 📍' : '📍';
+    e.stopPropagation(); pinning = !pinning; setTool(pBtn, pinning ? 'fermer' : 'epingle', pinning ? 'Terminer' : 'Épingle', pinning);
     if (pinning && measuring) mBtn.onclick(e);
     if (pinning) { info.innerHTML = 'Touchez l\'endroit où planter l\'épingle (ou une épingle pour la modifier).'; info.hidden = false; } else info.hidden = true;
   };
   mBtn.onclick = (e) => {
     e.stopPropagation(); measuring = !measuring; clearAll();
     if (measuring && pinning) pBtn.onclick(e);
-    mBtn.classList.toggle('on', measuring); mBtn.textContent = measuring ? '✕ Fin mesure' : '📏 Mesurer';
+    setTool(mBtn, measuring ? 'fermer' : 'regle', measuring ? 'Terminer' : 'Mesurer', measuring);
     if (measuring) { info.innerHTML = 'Touchez le <b>point de départ</b>, puis les points à mesurer.'; info.hidden = false; }
   };
   const onDown = (e) => { downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; };
@@ -160,7 +162,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
       const old = pinHit.object.userData.pin;
       if (pinning) { pinHooks.edit(old).then(() => drawPins()); return; }
       const [px, py] = pinXY(old);
-      info.innerHTML = `📍 <b>${old.name ? old.name.replace(/[<>&]/g, '') : 'Épingle'}</b>${Number.isFinite(old.h) ? ` · ${old.h} m au-dessus du sol` : ''}<br><span class="small">${coordsAt(px, py).join(' · ')} · DZ : ${Math.round(Math.hypot(px, py))} m</span>`;
+      info.innerHTML = `<b>${old.name ? old.name.replace(/[<>&]/g, '') : 'Épingle'}</b>${Number.isFinite(old.h) ? ` · ${old.h} m au-dessus du sol` : ''}<br><span class="small">${coordsAt(px, py).join(' · ')} · DZ : ${Math.round(Math.hypot(px, py))} m</span>`;
       info.hidden = false; return;
     }
     const hit = pick(ray); if (!hit) return;

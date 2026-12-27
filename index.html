@@ -3,136 +3,175 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#11161c" />
+  <meta name="theme-color" content="#0f2a4a" />
   <title>Prep Poser</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <script>
+    // jour / nuit posé avant le premier affichage (pas d'éclair blanc la nuit)
+    try { window.ppTheme = (JSON.parse(localStorage.getItem('prepposer.v1')) || {}).theme; } catch (e) { /* rien */ }
+    document.documentElement.dataset.theme = window.ppTheme === 'jour' || window.ppTheme === 'nuit' ? window.ppTheme : matchMedia('(prefers-color-scheme: dark)').matches ? 'nuit' : 'jour';
+  </script>
 </head>
 <body>
   <div id="map"></div>
+  <div id="crosshair"></div>
 
   <header id="top">
     <form id="search" autocomplete="off">
-      <input id="q" type="search" placeholder="Adresse ou coordonnée (48.85, 2.35 / N48°51.4' E002°21.1')" enterkeyhint="search" />
-      <button type="button" id="gps" title="Ma position" aria-label="Ma position">⌖</button>
-      <button type="button" id="openSaved" title="Mes DZ" aria-label="Mes DZ">★</button>
-      <button type="button" id="openSettings" title="Réglages" aria-label="Réglages">⚙</button>
+      <i data-i="loupe"></i>
+      <input id="q" type="search" placeholder="Adresse ou coordonnées" aria-label="Adresse ou coordonnées" enterkeyhint="search" />
+      <button type="button" id="gps" title="Ma position" aria-label="Ma position"><i data-i="gps"></i></button>
     </form>
     <ul id="suggest" hidden></ul>
-    <div id="profileTag"></div>
-    <div id="coordBar"></div>
+    <div id="strip">
+      <button type="button" id="coordBar" title="Copier les coordonnées"></button>
+      <button type="button" id="profileTag" title="Changer de profil"></button>
+    </div>
   </header>
 
-  <button id="baseToggle" class="fab">Satellite</button>
-  <button id="measureBtn" class="fab">📏 Mesurer</button>
-  <button id="searchBtn" class="fab">🔎 DZ autour</button>
-  <button id="visBtn" class="fab">👁 Intervisibilité</button>
-  <button id="pinBtn" class="fab">📍 Épingle</button>
-  <button id="ringBtn" class="fab">⭕ Cercle</button>
-  <div id="pickBar" hidden><span id="pickTxt"></span><button type="button" id="pickCancel">Annuler</button></div>
-  <div id="crosshair"></div>
-  <div id="hint">Touchez la carte ou cherchez une adresse pour analyser une zone.</div>
+  <div id="rail" class="rail">
+    <button id="baseToggle"></button>
+    <button id="measureBtn"></button>
+    <button id="pinBtn"></button>
+    <button id="ringBtn"></button>
+  </div>
 
-  <section id="sheet" hidden>
+  <div id="pickBar" hidden><span id="pickTxt"></span><button type="button" id="pickCancel">Annuler</button></div>
+  <div id="hint">Touchez la carte là où vous voulez poser, ou cherchez une adresse.</div>
+
+  <section id="sheet" aria-live="polite" hidden>
     <div id="sheetHead">
-      <span id="verdict"></span>
-      <span id="coordTxt"></span>
-      <button id="toggleDetails" aria-label="Détails">▴</button>
+      <div class="vtxt"><strong id="verdict"></strong><span id="coordTxt"></span></div>
+      <button id="toggleDetails" aria-label="Réduire ou agrandir la fiche"><i data-i="bas"></i></button>
     </div>
+    <div id="reliefWarn" class="relief-warn" role="alert" hidden></div>
     <div id="details"></div>
     <div id="sheetBtns">
-      <button id="open3d" class="primary">Vue 3D</button>
-      <button id="saveDz">★ Garder</button>
-      <button id="shareDz">Partager</button>
-      <button id="streetView" title="Google Street View" aria-label="Google Street View">👁 Rue</button>
-      <button id="googleEarth" title="Google Earth" aria-label="Google Earth">🌍 Earth</button>
-      <button id="infilBtn" title="Itinéraire d'infiltration masqué">🥷 Infiltration</button>
+      <button id="open3d" class="primary"><i data-i="cube"></i><span>Vue 3D</span></button>
+      <button id="infilBtn"><i data-i="itineraire"></i><span>Infiltration</span></button>
+      <button id="saveDz" title="Garder cette DZ" aria-label="Garder cette DZ"><i data-i="dossier"></i></button>
+      <button id="shareDz" title="Partager" aria-label="Partager"><i data-i="partager"></i></button>
     </div>
   </section>
 
-  <div id="busy" hidden><div class="spinner"></div><span id="busyTxt">Analyse…</span></div>
+  <nav id="dock">
+    <button id="searchBtn"><i data-i="dz"></i><span>DZ autour</span></button>
+    <button id="visBtn"><i data-i="oeil"></i><span>Visibilité</span></button>
+    <button id="openSaved"><i data-i="dossier"></i><span>Mes DZ</span></button>
+    <button id="openSettings"><i data-i="reglages"></i><span>Réglages</span></button>
+  </nav>
+
+  <div id="busy" role="status" hidden><div class="spinner"></div><span id="busyTxt">Analyse…</span></div>
 
   <dialog id="settings">
     <form method="dialog" id="settingsForm">
-      <h2>Réglages aéronef</h2>
-      <label class="row">Profil
-        <select id="profileSel"></select>
-      </label>
-      <div id="fields"></div>
-      <div class="row" style="display:block">Coordonnées affichées (tous profils)<div id="fmtList"></div></div>
-      <label class="row" style="display:block">Jeton Cesium ion pour la « Google 3D » (facultatif, gratuit)
-        <input id="googleKey" type="text" autocomplete="off" spellcheck="false" placeholder="eyJ…" style="width:100%;margin-top:6px" />
-        <span class="small">Compte gratuit sans carte bancaire. Le jeton reste sur cet appareil, il n'est jamais partagé. Limite : 30 ouvertures par jour.</span>
-      </label>
-      <label class="row">Qualité du relief et de la 3D (tous profils)
-        <select id="qualitySel"></select>
-      </label>
-      <label class="fmtchk"><input type="checkbox" id="lampsOn" /> Afficher les lampadaires (OpenStreetMap, couverture partielle, tous profils)</label>
-      <label class="row">Diamètre de recherche des lampadaires <span><input id="lampDia" type="number" min="100" max="1000" step="50" style="width:5em" /> m</span></label>
-      <label class="fmtchk"><input type="checkbox" id="corrOn" /> Exiger un couloir d'approche/départ dégagé (pente ci-dessus) pour être FAVORABLE</label>
-      <p class="small">Décoché : les couloirs restent affichés à titre indicatif, une approche verticale est supposée possible.</p>
-      <fieldset>
-        <legend><label><input type="checkbox" id="ropeOn" /> Option corde lisse</label></legend>
-        <label class="row">Stationnaire max <span><input type="number" id="ropeMax" min="0" max="15" step="0.5" /> m</span></label>
-        <label class="row">Marge sous la machine <span><input type="number" id="ropeMargin" min="0" max="10" step="0.5" /> m</span></label>
-        <p class="small">Si le poser est impossible (muret, dévers, petit obstacle), l'app cherche si un stationnaire à cette hauteur ou moins reste dégagé.</p>
-      </fieldset>
-      <div class="btns">
-        <button type="button" id="saveAs">Enregistrer comme nouveau profil</button>
-        <button type="button" id="delProfile">Supprimer ce profil</button>
-        <button value="ok" class="primary">Valider</button>
+      <h2>Réglages</h2>
+      <div class="body">
+        <section>
+          <h3>Profil d'aéronef</h3>
+          <label class="row">Profil actif <select id="profileSel"></select></label>
+          <div class="btns start">
+            <button type="button" id="saveAs">Enregistrer comme nouveau profil</button>
+            <button type="button" id="delProfile" class="danger">Supprimer ce profil</button>
+          </div>
+        </section>
+        <section>
+          <h3>Zone de poser</h3>
+          <div data-fields="diameter,maxSlope,gabaritHeight,groundTol"></div>
+        </section>
+        <section>
+          <h3>Approche et départ</h3>
+          <div data-fields="approachAngle,approachLength"></div>
+          <label class="fmtchk"><span>Exiger un couloir dégagé pour être favorable<small>Sinon les couloirs sont donnés à titre indicatif : une approche verticale est supposée possible.</small></span><input type="checkbox" id="corrOn" /></label>
+        </section>
+        <section>
+          <h3>Corde lisse</h3>
+          <label class="fmtchk"><span>Proposer la corde lisse<small>Si le poser est impossible (muret, dévers, petit obstacle), l'appli cherche un stationnaire dégagé.</small></span><input type="checkbox" id="ropeOn" /></label>
+          <label class="row">Stationnaire max <span><input type="number" id="ropeMax" min="0" max="15" step="0.5" /> m</span></label>
+          <label class="row">Marge sous la machine <span><input type="number" id="ropeMargin" min="0" max="10" step="0.5" /> m</span></label>
+        </section>
+        <section>
+          <h3>Étendue étudiée</h3>
+          <div data-fields="window3d,mapDiameter,lineBuffer"></div>
+        </section>
+        <section>
+          <h3>Pour tous les profils</h3>
+          <label class="row">Affichage <select id="themeSel"><option value="auto">Comme l'appareil</option><option value="jour">Jour</option><option value="nuit">Nuit</option></select></label>
+          <label class="row">Qualité du relief et de la 3D <select id="qualitySel"></select></label>
+          <div class="fmts">Coordonnées affichées<div id="fmtList"></div></div>
+          <label class="fmtchk"><span>Afficher les lampadaires<small>OpenStreetMap et mâts repérés au LiDAR, couverture partielle.</small></span><input type="checkbox" id="lampsOn" /></label>
+          <label class="row">Diamètre de recherche des lampadaires <span><input id="lampDia" type="number" min="100" max="1000" step="50" /> m</span></label>
+          <label class="stackd">Jeton Cesium ion pour Google 3D (facultatif)
+            <input id="googleKey" type="text" autocomplete="off" spellcheck="false" placeholder="eyJ…" />
+            <small>Compte gratuit, sans carte bancaire. Le jeton reste sur cet appareil. Limite : 30 ouvertures par jour.</small>
+          </label>
+        </section>
+        <p class="small" id="appVersion"></p>
       </div>
-      <p class="small" id="appVersion"></p>
+      <div class="btns foot">
+        <button type="button" data-close="cancel">Annuler</button>
+        <button value="ok" class="primary">Enregistrer</button>
+      </div>
     </form>
   </dialog>
 
   <dialog id="ringDlg">
     <form method="dialog">
       <h2>Cercle autour de la DZ</h2>
-      <label class="row">Rayon <span><input id="ringVal" type="number" min="0.01" step="any" style="width:5.5em" /> <select id="ringUnit"><option value="m">m</option><option value="km">km</option><option value="NM">NM (nautique)</option></select></span></label>
-      <div class="btns"><button value="off" id="ringOff">Masquer</button><button value="cancel">Annuler</button><button value="ok" class="primary">Afficher</button></div>
+      <div class="body">
+        <label class="row">Rayon <span><input id="ringVal" type="number" min="0.01" step="any" /> <select id="ringUnit" aria-label="Unité"><option value="m">m</option><option value="km">km</option><option value="NM">NM</option></select></span></label>
+      </div>
+      <div class="btns foot"><button type="button" data-close="off" id="ringOff">Masquer le cercle</button><button type="button" data-close="cancel">Annuler</button><button value="ok" class="primary">Afficher</button></div>
     </form>
   </dialog>
+
   <dialog id="pinDlg">
     <form method="dialog">
       <h2 id="pinTitle">Épingle</h2>
-      <label class="row" style="display:block">Nom<input id="pinName" type="text" maxlength="40" placeholder="ex. ligne 8 m" style="width:100%;margin-top:6px" /></label>
-      <div class="row" style="display:block">Couleur<div id="pinColors" class="pin-colors"></div></div>
-      <label class="row">Hauteur au-dessus du sol (facultatif) <span><input id="pinH" type="number" min="0" max="300" step="0.5" style="width:5em" /> m</span></label>
-      <p class="small" id="pinCoords"></p>
-      <div class="btns"><button value="del" id="pinDel" class="danger">Supprimer</button><button value="cancel">Annuler</button><button value="ok" class="primary">OK</button></div>
+      <div class="body">
+        <label class="stackd">Nom<input id="pinName" type="text" maxlength="40" placeholder="ex. ligne 8 m" /></label>
+        <div class="stackd">Couleur<div id="pinColors" class="pin-colors"></div></div>
+        <label class="row">Hauteur au-dessus du sol (facultatif) <span><input id="pinH" type="number" min="0" max="300" step="0.5" /> m</span></label>
+        <p class="small" id="pinCoords"></p>
+      </div>
+      <div class="btns foot"><button type="button" data-close="del" id="pinDel" class="danger">Supprimer</button><button type="button" data-close="cancel">Annuler</button><button value="ok" class="primary">Enregistrer</button></div>
     </form>
   </dialog>
+
+  <dialog id="nameDlg">
+    <form method="dialog">
+      <h2 id="nameTitle"></h2>
+      <div class="body"><label class="stackd"><span id="nameLbl"></span><input id="nameVal" type="text" maxlength="80" required /></label></div>
+      <div class="btns foot"><button type="button" data-close="cancel">Annuler</button><button value="ok" class="primary">Enregistrer</button></div>
+    </form>
+  </dialog>
+
   <dialog id="savedDlg">
     <form method="dialog">
-      <h2>Mes DZ enregistrées</h2>
-      <p class="small">Gardées sur cet appareil, consultables même sans réseau.</p>
-      <ul id="savedList"></ul>
-      <div class="btns"><button value="close" class="primary">Fermer</button></div>
+      <h2>Mes DZ</h2>
+      <div class="body">
+        <p class="small">Gardées sur cet appareil, consultables sans réseau.</p>
+        <ul id="savedList"></ul>
+      </div>
+      <div class="btns foot"><button value="close" class="primary">Fermer</button></div>
     </form>
   </dialog>
 
   <dialog id="searchDlg">
     <form method="dialog" id="searchForm">
-      <h2>Proposer des DZ autour</h2>
-      <p class="small" id="searchProfile"></p>
-      <label class="row">Autour de
-        <select id="searchCenter"></select>
-      </label>
-      <fieldset>
-        <legend>Options de recherche</legend>
-        <label class="row">Rayon depuis ce point (max 3 km)
-          <span><input type="number" id="searchRadius" min="100" max="3000" step="50" inputmode="numeric" /> m</span>
-        </label>
-        <label class="row">Nombre de propositions
-          <select id="searchCount"><option>3</option><option selected>5</option><option>8</option></select>
-        </label>
-        <label class="fmtchk"><input type="checkbox" id="allowRoads" /> Accepter les autoroutes et 4 voies (exclues sinon)</label>
-        <label class="fmtchk"><input type="checkbox" id="allowRails" /> Accepter les voies ferrées (exclues sinon)</label>
-      </fieldset>
-      <p class="small">Au-delà de 1 km la recherche est plus longue (maille plus grosse). Cherche les zones dégagées de tout obstacle (bâti, arbres, eau, lignes) avec un dévers acceptable, puis vérifie chacune finement comme en mode 1. Corde lisse proposée seulement si l'option est cochée dans les réglages.</p>
-      <div class="btns">
-        <button value="cancel">Annuler</button>
+      <h2>Chercher des DZ autour</h2>
+      <div class="body">
+        <p class="small" id="searchProfile"></p>
+        <label class="row">Autour de <select id="searchCenter"></select></label>
+        <label class="row">Rayon (3 km max) <span><input type="number" id="searchRadius" min="100" max="3000" step="50" inputmode="numeric" /> m</span></label>
+        <label class="row">Nombre de propositions <select id="searchCount"><option>3</option><option selected>5</option><option>8</option></select></label>
+        <label class="fmtchk"><span>Accepter les autoroutes et 4 voies</span><input type="checkbox" id="allowRoads" /></label>
+        <label class="fmtchk"><span>Accepter les voies ferrées</span><input type="checkbox" id="allowRails" /></label>
+        <p class="small">L'appli cherche les zones sans bâti, arbres, eau ni lignes, avec un dévers acceptable, puis vérifie chacune en détail. Plus long au-delà de 1 km.</p>
+      </div>
+      <div class="btns foot">
+        <button type="button" data-close="cancel">Annuler</button>
         <button value="ok" class="primary">Chercher</button>
       </div>
     </form>
@@ -140,46 +179,53 @@
 
   <dialog id="infilDlg">
     <form method="dialog" id="infilForm">
-      <h2>Infiltration et intervisibilité</h2>
-      <p class="small" id="infilCenter"></p>
-      <label class="row">Observateur
-        <select id="infObs">
-          <option value="dz">Sur la DZ</option>
-          <option value="pick">Je le place sur la carte</option>
-          <option value="keep">Garder celui déjà placé</option>
-        </select>
-      </label>
-      <label class="row">Hauteur de ses yeux au-dessus de son appui
-        <span><input type="number" id="infEye" min="0" max="100" step="0.5" inputmode="decimal" /> m</span>
-      </label>
-      <label class="fmtchk"><input type="checkbox" id="infGround" /> Observateur au sol, même sous un arbre ou au pied d'un mur (sinon : posé sur le point haut du LiDAR, toit ou muret)</label>
-      <label class="row">Hauteur de vol au-dessus du LiDAR (sol, arbres, toits)
-        <span><input type="number" id="infH" min="0" max="500" step="1" inputmode="numeric" /> m</span>
-      </label>
-      <label class="row">Rayon d'étude autour de la DZ
-        <span><input type="number" id="infR" min="300" max="4000" step="100" inputmode="numeric" /> m</span>
-      </label>
-      <label class="row">Départ de l'itinéraire
-        <select id="infStart">
-          <option value="auto">Meilleures directions (3 propositions)</option>
-          <option value="pick">Un point que je touche sur la carte</option>
-        </select>
-      </label>
-      <p class="small">Calcul local sur l'appareil (quelques secondes), lancé seulement à la demande. Relief, bâtiments et arbres (LiDAR) servent de masques. Au-delà de 2 km la maille grossit.</p>
-      <div class="btns">
-        <button value="cancel">Annuler</button>
-        <button value="layer">Calque seul</button>
-        <button value="route" class="primary">Trouver un itinéraire d'infiltration</button>
+      <h2>Infiltration et visibilité</h2>
+      <div class="body">
+        <p class="small" id="infilCenter"></p>
+        <section>
+          <h3>Observateur</h3>
+          <label class="row">Position
+            <select id="infObs">
+              <option value="dz">Sur la DZ</option>
+              <option value="pick">Je le place sur la carte</option>
+              <option value="keep">Garder celui déjà placé</option>
+            </select>
+          </label>
+          <label class="row">Hauteur de ses yeux au-dessus de son appui <span><input type="number" id="infEye" min="0" max="100" step="0.5" inputmode="decimal" /> m</span></label>
+          <label class="fmtchk"><span>Le garder au sol<small>Même sous un arbre ou au pied d'un mur. Sinon il est posé sur le point haut du LiDAR (toit, muret).</small></span><input type="checkbox" id="infGround" /></label>
+          <label class="row">Il peut se déplacer de <span><input type="number" id="infMove" min="0" max="30" step="1" inputmode="numeric" /> m</span></label>
+          <label class="row">Ignorer les masques plus étroits que (arbre isolé, poteau) <span><input type="number" id="infThin" min="0" max="30" step="1" inputmode="numeric" /> m</span></label>
+        </section>
+        <section>
+          <h3>Vol</h3>
+          <label class="row">Hauteur au-dessus des obstacles (arbres, toits, lissés sur 20 m) <span><input type="number" id="infH" min="0" max="500" step="1" inputmode="numeric" /> m</span></label>
+          <label class="row">Rayon d'étude autour de la DZ <span><input type="number" id="infR" min="300" max="4000" step="100" inputmode="numeric" /> m</span></label>
+          <label class="row">Départ de l'itinéraire
+            <select id="infStart">
+              <option value="auto">3 meilleures directions</option>
+              <option value="pick">Un point que je touche</option>
+            </select>
+          </label>
+        </section>
+        <p class="small">Calcul sur l'appareil, quelques secondes. Relief, bâtiments et arbres du LiDAR servent de masques. Au-delà de 2 km la maille grossit.</p>
+      </div>
+      <div class="btns foot">
+        <button type="button" data-close="cancel">Annuler</button>
+        <button type="button" data-close="layer">Visibilité seule</button>
+        <button value="route" class="primary">Trouver un itinéraire</button>
       </div>
     </form>
   </dialog>
 
   <div id="view3d" hidden>
     <div id="v3dCanvas"></div>
-    <div id="v3dLegend"></div>
-    <button id="close3d" class="fab">✕ Carte</button>
-    <button id="google3d" class="fab">🌐 Google 3D</button><button id="earth3d" class="fab">🌍 Google Earth</button>
-    <div id="g3d" hidden><div id="g3dCanvas"></div><button id="g3dClose" class="fab">← 3D IGN</button><div id="g3dInfo"></div><div id="g3dAttr"></div></div>
+    <button id="close3d" class="back3d"><i data-i="retour"></i><span>Carte</span></button>
+    <details id="legendBox"><summary>Légende</summary><div id="v3dLegend"></div></details>
+    <div class="bar3d">
+      <button id="google3d"><i data-i="cube"></i><span>Google 3D</span></button>
+      <button id="earth3d"><i data-i="externe"></i><span>Google Earth</span></button>
+    </div>
+    <div id="g3d" hidden><div id="g3dCanvas"></div><button id="g3dClose" class="back3d"><i data-i="retour"></i><span>Relief IGN</span></button><div id="g3dInfo"></div><div id="g3dAttr"></div></div>
   </div>
 
   <script type="module" src="./src/main.js"></script>

@@ -45,7 +45,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
     const msg = String(e?.error?.message || e?.error || '');
     lastErr = msg.slice(0, 90) + (e?.url ? ' @' + String(e.url).replace(/^https?:\/\//, '').replace(/[?#].*/, '').slice(0, 45) : '');
     if (failed) return; failed = true;
-    onError(/40[013]|token|unauthor/i.test(msg) ? 'Google 3D refusé : vérifiez le jeton Cesium ion (réglages ⚙), ou quota du mois atteint.' : 'Google 3D : erreur de chargement (' + msg.slice(0, 80) + ')');
+    onError(/40[013]|token|unauthor/i.test(msg) ? 'Google 3D refusé : vérifiez le jeton Cesium ion (Réglages), ou quota du mois atteint.' : 'Google 3D : erreur de chargement (' + msg.slice(0, 80) + ')');
   });
 
   // gabarit : posé sur la surface Google trouvée au centre (sol ou toit), dès que les tuiles sont là
@@ -75,7 +75,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
   const linesGroup = new THREE.Group(); scene.add(linesGroup);
   const linePicks = [];
   if (g.half && d.lines) { const o = off; off = 0; addLines(linesGroup, d, g.half, ground, linePicks); if (d.lamps) addLamps(linesGroup, d.lamps.list, g.half, ground, linePicks); off = o; }
-  const tools = attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, formats, half: g.half || 3000, showDz: false, stackTop: 'calc(110px + env(safe-area-inset-top))',
+  const tools = attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, formats, half: g.half || 3000, showDz: false, stackTop: 'calc(136px + env(safe-area-inset-top))',
     pick: (rc) => rc.intersectObjects([tiles.group, linesGroup], true)[0] });
   const ray = new THREE.Raycaster(); let placed = false, lastTry = 0, t0 = -1;
   const place = (t) => {
