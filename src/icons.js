@@ -20,6 +20,7 @@ const P = {
   bas: '<path d="m5 9 7 7 7-7"/>',
   droite: '<path d="m9 5 7 7-7 7"/>',
   corbeille: '<path d="M4 6.500h16M9 6.500V3.500h6v3M6 6.500l1 14h10l1-14M10 10.500v6M14 10.500v6"/>',
+  alerte: '<path d="M12 3 1.8 20.5h20.4z"/><path d="M12 10v5M12 17.6v.2"/>',
   eclair: '<path d="M13 2 5 13.500h6L10 22l8.5-12h-6z" fill="currentColor" stroke="none"/>',
   nappe: '<path d="M3 9c3-3 6 3 9 0s6 3 9 0v8c-3 3-6-3-9 0s-6-3-9 0z"/>',
   recalculer: '<path d="M20 12a8 8 0 1 1-2.4-5.700M20 3v5h-5"/>',

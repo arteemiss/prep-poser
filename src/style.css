@@ -96,6 +96,12 @@ button.danger { background: none; color: var(--bad); }
 #sheetBtns { flex: none; display: grid; grid-template-columns: 1fr 1.15fr 48px 48px; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
 #sheetBtns button { padding: 8px 6px; }
 
+/* LiDAR HD manquant : jaune de balisage, visible même fiche repliée */
+.relief-warn { flex: none; display: flex; gap: 12px; align-items: flex-start; padding: 10px 16px; background: var(--mark); color: var(--mark-ink); font-size: 13.5px; line-height: 1.35; }
+.relief-warn b { display: block; font-size: 15px; }
+#sheet.collapsed .relief-warn span { display: none; }
+.v3d-stack .relief-warn { border-radius: 6px; max-width: 520px; }
+
 /* rose de poser + chiffres clés */
 .glance { display: flex; align-items: center; gap: 10px; }
 .rose { width: 46%; max-width: 176px; flex: none; display: block; }

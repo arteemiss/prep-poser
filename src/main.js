@@ -7,6 +7,7 @@ import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
 import { decodeRoof, findPoles } from './roof.js';
 import { pinHooks } from './pinhooks.js';
+import { reliefWarning, reliefWarningHtml } from './relief.js';
 import { icon, btn, hydrateIcons } from './icons.js';
 import { roseSvg } from './rose.js';
 import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
@@ -371,16 +372,26 @@ function draw(d) {
   }
 }
 
+/* ---------------- Avertissement LiDAR HD manquant ---------------- */
+/** Bandeau en tête de la fiche, visible même repliée (masqué si w est null). */
+function showReliefWarn(w) { $('reliefWarn').hidden = !w; $('reliefWarn').innerHTML = w ? icon('alerte') + reliefWarningHtml(w) : ''; }
+/** Même bandeau en haut de la vue 3D. */
+function addReliefWarn3d(grid) {
+  const w = reliefWarning(grid), stack = $('v3dCanvas').querySelector('.v3d-stack'); if (!w || !stack) return;
+  const el = document.createElement('div'); el.className = 'relief-warn'; el.innerHTML = icon('alerte') + reliefWarningHtml(w); stack.prepend(el);
+}
+
 /* ---------------- Fiche de résultat ---------------- */
 /** Bandeau de la fiche : couleur (data-v), mot, explication. */
 function setVerdict(v, text, sub = '') { $('sheet').dataset.v = v; $('verdict').textContent = text; $('coordTxt').textContent = sub; }
 function openSheet() { $('sheet').hidden = false; document.body.classList.add('sheet-open'); $('hint').hidden = true; }
 function closeSheet() { $('sheet').hidden = true; $('sheetBtns').hidden = false; document.body.classList.remove('sheet-open'); }
 function showSheetPending() {
-  openSheet(); setVerdict('pending', 'Analyse en cours');
+  openSheet(); setVerdict('pending', 'Analyse en cours'); showReliefWarn(null);
   $('details').innerHTML = ''; $('details').hidden = true; $('open3d').disabled = true;
 }
 function showSheetError(msg) {
+  showReliefWarn(null);
   setVerdict('defavorable', 'Analyse impossible');
   $('details').hidden = false;
   $('details').innerHTML = `<p>${esc(msg)}</p><p class="small">Vérifiez le réseau puis touchez à nouveau la carte.</p>`;
@@ -398,18 +409,20 @@ const KEY = {
   vent: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M5 0h4v6h4l-6 8-6-8h4z" fill="var(--wind)"/></svg>',
 };
 
-function verdictSub(r, li) {
+function verdictSub(r, li, rw) {
   if (li.pending) return 'Provisoire : lignes électriques en cours de chargement';
   const why = r.reasons.map((x) => x.replace(/(\d)\.(\d)/g, '$1,$2').replace(/(\d) m/g, '$1\u00a0m'));
   if (r.verdict === 'corde') return `Stationnaire à environ ${String(r.rope.hover).replace('.', ',')} m. Poser impossible : ${why.join(', ').replace(/^./, (c) => c.toLowerCase())}`;
   if (r.verdict === 'defavorable') return why.join('. ');
+  if (rw) return 'À confirmer : obstacles mal connus ici'; // jamais « zone dégagée » sans LiDAR HD complet
   return r.roof ? 'Poser sur le toit, zone dégagée' : 'Zone dégagée, dévers acceptable';
 }
 
 function showSheet(d) {
   const { result: r, settings: s, grid, wind, linesInfo } = d;
   openSheet(); $('details').hidden = false;
-  setVerdict(r.verdict, LABELS[r.verdict] + (r.roof ? ' (toit)' : ''), verdictSub(r, linesInfo));
+  const rw = reliefWarning(grid); showReliefWarn(rw);
+  setVerdict(r.verdict, LABELS[r.verdict] + (r.roof ? ' (toit)' : ''), verdictSub(r, linesInfo, rw));
   $('open3d').disabled = false;
   const cls = (ok) => (ok ? 'ok' : 'bad');
   const srcKo = linesInfo.failed || (linesInfo.status && linesInfo.status.some((x) => !x.ok)); // « aucune ligne » n'est sûr que si toutes les sources ont répondu
@@ -417,7 +430,7 @@ function showSheet(d) {
   // --- d'un coup d'œil : rose + chiffres clés ---
   const figs = [
     ['pente', 'Dévers', `<span class="${cls(r.slope <= s.maxSlope)}">${fr(r.slope)}°</span><small>max ${String(s.maxSlope).replace('.', ',')}°${r.slope > 1 ? `, vers ${azName(r.plane.downAz)}` : ''}</small>`],
-    ['obst', 'Obstacles', r.obstacleInZone ? `<span class="bad">${fr(r.obstacleMax)} m</span><small>sur ${Math.round(r.obstacleArea)} m²</small>` : '<span class="ok">aucun</span>'],
+    ['obst', 'Obstacles', r.obstacleInZone ? `<span class="bad">${fr(r.obstacleMax)} m</span><small>sur ${Math.round(r.obstacleArea)} m²</small>` : rw ? '<span class="warn">à vérifier</span>' : '<span class="ok">aucun</span>'],
     ['ligne', 'Ligne', Number.isFinite(r.nearestLine) ? `<span class="${r.lineInZone ? 'bad' : r.lineNear.length ? 'warn' : 'ok'}">${fmtDist(r.nearestLine).replace('.', ',')}</span>`
       : linesInfo.pending ? '<span class="small">chargement</span>' : srcKo ? '<span class="warn">à vérifier</span><small>source injoignable</small>' : '<span class="ok">aucune</span>'],
     ['axe', 'Axe', r.bestAxis ? `${deg3(r.bestAxis.heading)}${r.bestAxis.both ? '' : '<small class="warn">un seul côté</small>'}` : '<span class="bad">aucun</span>'],
@@ -504,7 +517,7 @@ $('saveDz').onclick = async () => {
     const g = last.grid;
     await saveDZ({ id: Date.now().toString(36), name: name.trim(), lat: last.lat, lon: last.lon, savedAt: Date.now(),
       verdict: last.result.verdict, profile: state.current, settings: last.settings,
-      grid: { n: g.n, res: g.res, half: g.half, mnt: g.mnt, mnh: g.mnh, source: g.source },
+      grid: { n: g.n, res: g.res, half: g.half, mnt: g.mnt, mnh: g.mnh, source: g.source, obst: g.obst },
       linesInfo: last.linesInfo, wind: last.wind, lamps: last.lamps || null, photo, demo: DEMO });
     toast('DZ gardée sur cet appareil, à retrouver dans Mes DZ.');
   } catch (e) { toast('Enregistrement impossible : ' + e.message); }
@@ -591,6 +604,7 @@ $('open3d').onclick = async () => {
     sessionStorage.removeItem('pp-reloaded');
     try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
     view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats);
+    addReliefWarn3d(last.grid);
   } catch (e) { toast('3D impossible : ' + e.message); show3d(false); }
   busy(false);
 };
@@ -753,7 +767,7 @@ function subGrid(g, cx, cy, half) {
     const jj = Math.floor((x + g.half) / g.res), ii = Math.floor((g.half - y) / g.res), ok = ii >= 0 && jj >= 0 && ii < g.n && jj < g.n;
     mnt[i * n + j] = ok ? g.mnt[ii * g.n + jj] : NaN; if (mnh) mnh[i * n + j] = ok ? g.mnh[ii * g.n + jj] : 0;
   }
-  return { n, res: g.res, half, mnt, mnh, source: g.source };
+  return { n, res: g.res, half, mnt, mnh, source: g.source, obst: g.obst };
 }
 
 async function runSearch(lat, lon, radius, count) {
@@ -797,7 +811,7 @@ async function runSearch(lat, lon, radius, count) {
       const ls = lines.map((l) => ({ ...l, pts: l.pts.map(([x, y]) => [x - c.x, y - c.y]) }));
       const r = analyse(g, s, ls, null);
       busy(`Vérification fine ${++done}/${candidates.length}…`);
-      if (r.ok && r.verdict !== 'defavorable') results.push({ lat: cla, lon: clo, c, r });
+      if (r.ok && r.verdict !== 'defavorable') results.push({ lat: cla, lon: clo, c, r, rw: reliefWarning(g) });
     };
     for (let k = 0; k < candidates.length && results.length < count; k += 3) {
       await Promise.all(candidates.slice(k, k + 3).map(verify));
@@ -833,6 +847,7 @@ function showSearchList() {
   if (!search) return;
   ++runId; overlay.clearLayers(); last = null; updateCoordBar(); drawSearch();
   const { results, radius, stats, settings: s } = search;
+  showReliefWarn(reliefWarning(search.grid) || (results.find((x) => x.rw) || {}).rw);
   openSheet(); $('details').hidden = false; $('sheet').classList.remove('collapsed');
   setVerdict('infil', results.length ? `${results.length} DZ proposée${results.length > 1 ? 's' : ''}` : 'Aucune DZ trouvée', `Dans un rayon de ${fmtDist(radius).replace('.', ',')}, profil ${state.current}`);
   $('sheetBtns').hidden = true;
@@ -842,6 +857,7 @@ function showSearchList() {
       const r = x.r, bits = [`dévers ${fr(r.slope)}°`, `Ø dégagé ≈ ${Math.round(2 * x.c.freeR)} m`];
       if (Number.isFinite(r.nearestLine)) bits.push(`ligne à ${Math.round(r.nearestLine)} m`);
       if (r.verdict === 'corde') bits.push(`stationnaire ≈ ${String(r.rope.hover).replace('.', ',')} m`);
+      if (x.rw) bits.push(`<span class="warn">${x.rw.title}</span>`);
       return `<li data-k="${x.num - 1}"><span class="num" style="background:${COLORS[r.verdict]}">${x.num}</span><span class="nm"><b>${LABELS[r.verdict]}</b>, à ${fmtDist(x.c.dist)} au ${deg3(x.c.az)} (${azName(x.c.az)})<span class="bits">${bits.map((q) => `<span>${q}</span>`).join('')}</span></span>${icon('droite')}</li>`;
     }).join('') + '</ul>';
   } else {
@@ -1074,6 +1090,7 @@ function showInfilPanel() {
   let seen = 0, tot = 0;
   for (let k = 0; k < g.n * g.n; k++) { const x = -g.half + ((k % g.n) + 0.5) * g.res, y = g.half - (Math.floor(k / g.n) + 0.5) * g.res; if (x * x + y * y > R2) continue; tot++; if (f.vis.hideF[k] < f.H) seen++; }
   openSheet(); $('details').hidden = false; $('sheet').classList.remove('collapsed'); $('sheetBtns').hidden = true;
+  showReliefWarn(reliefWarning(g));
   const od = Math.hypot(...f.obs);
   const sup = f.vis.support, perch = sup && sup.above > 0.5 ? ` perché à ${sup.above.toFixed(1)} m` : '';
   setVerdict('infil', f.routes ? 'Infiltration' : 'Visibilité', `Observateur${perch} ${od < 5 ? 'sur la DZ' : `à ${fmtDist(od)} au ${fmtAz(Math.atan2(f.obs[0], f.obs[1]) * 180 / Math.PI)}°`}, vol à ${f.H} m`);
@@ -1128,6 +1145,7 @@ async function openInfil3d() {
     const mod = await import('./infil3d.js');
     try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
     view3d = mod.createInfilView($('v3dCanvas'), $('v3dLegend'), f, DEMO, state.coordFormats, last ? last.settings.diameter / 2 : 25);
+    addReliefWarn3d(f.grid);
   } catch (e) { toast('3D impossible : ' + e.message); show3d(false); }
   busy(false);
 }
