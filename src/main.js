@@ -7,6 +7,7 @@ import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
 import { decodeRoof, findPoles } from './roof.js';
 import { pinHooks } from './pinhooks.js';
+import { reliefWarning, reliefWarningHtml } from './relief.js';
 import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -331,11 +332,20 @@ function draw(d) {
   }
 }
 
+/* ---------------- Avertissement LiDAR HD manquant ---------------- */
+/** Bandeau en tête de la fiche, visible même repliée (masqué si w est null). */
+function showReliefWarn(w) { $('reliefWarn').hidden = !w; $('reliefWarn').innerHTML = w ? reliefWarningHtml(w) : ''; }
+/** Même bandeau en haut de la vue 3D. */
+function addReliefWarn3d(grid) {
+  const w = reliefWarning(grid), stack = $('v3dCanvas').querySelector('.v3d-stack'); if (!w || !stack) return;
+  const el = document.createElement('div'); el.className = 'relief-warn'; el.innerHTML = reliefWarningHtml(w); stack.prepend(el);
+}
+
 /* ---------------- Panneau résultat ---------------- */
 function showSheetPending(lat, lon) {
   $('sheet').hidden = false; document.body.classList.add('sheet-open');
   $('verdict').className = 'pending'; $('verdict').textContent = 'Analyse…';
-  $('coordTxt').textContent = coords(lat, lon)[0];
+  $('coordTxt').textContent = coords(lat, lon)[0]; showReliefWarn(null);
   $('details').innerHTML = ''; $('open3d').disabled = true;
 }
 function showSheetError(msg) {
@@ -348,7 +358,8 @@ const LABELS = { favorable: 'FAVORABLE', corde: 'CORDE LISSE', defavorable: 'DÉ
 
 function showSheet(d) {
   const { result: r, settings: s, grid, wind, linesInfo } = d;
-  $('verdict').className = r.verdict; $('verdict').textContent = LABELS[r.verdict] + (r.roof ? ' (TOIT)' : '');
+  const rw = reliefWarning(grid); showReliefWarn(rw);
+  $('verdict').className = r.verdict; $('verdict').textContent = LABELS[r.verdict] + (r.roof ? ' (TOIT)' : '') + (rw ? ' ⚠' : '');
   $('open3d').disabled = false;
   const cls = (ok) => (ok ? 'ok' : 'bad');
   const rows = [];
@@ -439,7 +450,7 @@ $('saveDz').onclick = async () => {
     const g = last.grid;
     await saveDZ({ id: Date.now().toString(36), name: name.trim(), lat: last.lat, lon: last.lon, savedAt: Date.now(),
       verdict: last.result.verdict, profile: state.current, settings: last.settings,
-      grid: { n: g.n, res: g.res, half: g.half, mnt: g.mnt, mnh: g.mnh, source: g.source },
+      grid: { n: g.n, res: g.res, half: g.half, mnt: g.mnt, mnh: g.mnh, source: g.source, obst: g.obst },
       linesInfo: last.linesInfo, wind: last.wind, lamps: last.lamps || null, photo, demo: DEMO });
     toast('DZ enregistrée sur cet appareil (★ en haut pour la retrouver).');
   } catch (e) { toast('Enregistrement impossible : ' + e.message); }
@@ -525,6 +536,7 @@ $('open3d').onclick = async () => {
     sessionStorage.removeItem('pp-reloaded');
     try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
     view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats);
+    addReliefWarn3d(last.grid);
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
   busy(false);
 };
@@ -683,7 +695,7 @@ function subGrid(g, cx, cy, half) {
     const jj = Math.floor((x + g.half) / g.res), ii = Math.floor((g.half - y) / g.res), ok = ii >= 0 && jj >= 0 && ii < g.n && jj < g.n;
     mnt[i * n + j] = ok ? g.mnt[ii * g.n + jj] : NaN; if (mnh) mnh[i * n + j] = ok ? g.mnh[ii * g.n + jj] : 0;
   }
-  return { n, res: g.res, half, mnt, mnh, source: g.source };
+  return { n, res: g.res, half, mnt, mnh, source: g.source, obst: g.obst };
 }
 
 async function runSearch(lat, lon, radius, count) {
@@ -727,7 +739,7 @@ async function runSearch(lat, lon, radius, count) {
       const ls = lines.map((l) => ({ ...l, pts: l.pts.map(([x, y]) => [x - c.x, y - c.y]) }));
       const r = analyse(g, s, ls, null);
       busy(`Vérification fine ${++done}/${candidates.length}…`);
-      if (r.ok && r.verdict !== 'defavorable') results.push({ lat: cla, lon: clo, c, r });
+      if (r.ok && r.verdict !== 'defavorable') results.push({ lat: cla, lon: clo, c, r, rw: reliefWarning(g) });
     };
     for (let k = 0; k < candidates.length && results.length < count; k += 3) {
       await Promise.all(candidates.slice(k, k + 3).map(verify));
@@ -763,6 +775,7 @@ function showSearchList() {
   if (!search) return;
   ++runId; overlay.clearLayers(); last = null; updateCoordBar(); drawSearch();
   const { results, radius, stats, settings: s } = search;
+  showReliefWarn(reliefWarning(search.grid) || (results.find((x) => x.rw) || {}).rw);
   $('sheet').hidden = false; $('sheet').classList.remove('collapsed'); document.body.classList.add('sheet-open');
   $('verdict').className = results.length ? 'favorable' : 'defavorable';
   $('verdict').textContent = results.length ? `${results.length} DZ PROPOSÉE${results.length > 1 ? 'S' : ''}` : 'AUCUNE DZ';
@@ -775,6 +788,7 @@ function showSearchList() {
       const bits = [`${fmtDist(x.c.dist)} au ${az}° (${azName(x.c.az)})`, `dévers ${r.slope.toFixed(1)}°`, `Ø dégagé ≈ ${Math.round(2 * x.c.freeR)} m`];
       if (Number.isFinite(r.nearestLine)) bits.push(`ligne à ${Math.round(r.nearestLine)} m`);
       if (r.verdict === 'corde') bits.push(`stationnaire ≈ ${r.rope.hover} m`);
+      if (x.rw) bits.push(`<span class="warn">⚠ ${x.rw.title}</span>`);
       return `<li data-k="${x.num - 1}"><span class="num" style="background:${COLORS[r.verdict]}">${x.num}</span><span class="nm"><b>${LABELS[r.verdict]}</b> · ${bits.join(' · ')}</span><span>›</span></li>`;
     }).join('') + '</ul>';
   } else {
@@ -997,6 +1011,7 @@ function showInfilPanel() {
   let seen = 0, tot = 0;
   for (let k = 0; k < g.n * g.n; k++) { const x = -g.half + ((k % g.n) + 0.5) * g.res, y = g.half - (Math.floor(k / g.n) + 0.5) * g.res; if (x * x + y * y > R2) continue; tot++; if (f.vis.hide[k] < f.H) seen++; }
   $('sheet').hidden = false; $('sheet').classList.remove('collapsed'); document.body.classList.add('sheet-open'); $('sheetBtns').hidden = true;
+  showReliefWarn(reliefWarning(g));
   $('verdict').className = 'infil'; $('verdict').textContent = f.routes ? 'INFILTRATION' : 'INTERVISIBILITÉ';
   const od = Math.hypot(...f.obs);
   const sup = f.vis.support, perch = sup && sup.above > 0.5 ? ` perché à ${sup.above.toFixed(1)} m` : '';
@@ -1050,6 +1065,7 @@ async function openInfil3d() {
     const mod = await import('./infil3d.js');
     try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
     view3d = mod.createInfilView($('v3dCanvas'), $('v3dLegend'), f, DEMO, state.coordFormats, last ? last.settings.diameter / 2 : 25);
+    addReliefWarn3d(f.grid);
   } catch (e) { toast('3D impossible : ' + e.message); $('view3d').hidden = true; }
   busy(false);
 }

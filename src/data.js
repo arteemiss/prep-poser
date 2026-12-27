@@ -1,5 +1,6 @@
 /** Accès aux données en ligne (toutes gratuites, sans clé). */
 import { toL93, fromL93 } from './geo.js';
+import { obstacleQuality } from './relief.js';
 
 const GPF = 'https://data.geopf.fr';
 const LAYERS = {
@@ -45,11 +46,12 @@ async function getBil(layer, bb, n) {
 
 /**
  * Grille de relief centrée sur (lat, lon). Essaie LiDAR HD (50 cm, rééchantillonné à `res`),
- * sinon RGE ALTI. Renvoie { n, res, half, mnt, mnh|null, source }.
+ * sinon RGE ALTI. Renvoie { n, res, half, mnt, mnh|null, source, obst } (obst : fiabilité des hauteurs d'obstacles, voir relief.js).
  */
 export async function loadGrid(lat, lon, half, res = 1) {
   const [x, y] = toL93(lat, lon), n = Math.round(2 * half / res), bb = bbox(x, y, half);
-  const tryL = (k) => getBil(LAYERS[k], bb, n).catch(() => null);
+  let down = false; // LiDAR manquant parce que le serveur ne répond pas (et non faute de couverture)
+  const tryL = (k) => getBil(LAYERS[k], bb, n).catch((e) => { if (k.startsWith('lidar') && e.message !== 'hors couverture') down = true; return null; });
   // LiDAR d'abord (sol + sursol en parallèle) ; RGE ALTI seulement si le LiDAR manque : moins de données à télécharger
   const [lMNT, lMNH] = await Promise.all([tryL('lidarMNT'), tryL('lidarMNH')]);
   const rMNT = lMNT ? null : await tryL('rgeMNT');
@@ -60,8 +62,9 @@ export async function loadGrid(lat, lon, half, res = 1) {
     const mns = lMNT ? await tryL('lidarMNS') : await tryL('rgeMNS');
     if (mns) { mnh = new Float32Array(n * n); for (let k = 0; k < n * n; k++) mnh[k] = mns[k] - mnt[k]; source += lMNT ? '' : ' (sursol grossier)'; }
   }
+  const obst = obstacleQuality(!!(lMNH || lMNT), mnh, down); // avant de remplacer les trous par 0
   if (mnh) for (let k = 0; k < n * n; k++) if (!(mnh[k] > 0)) mnh[k] = 0; // NaN ou négatif -> 0
-  return { n, res, half, mnt, mnh, source, centerL93: [x, y] };
+  return { n, res, half, mnt, mnh, source, obst, centerL93: [x, y] };
 }
 
 /** URL d'une orthophoto (texture 3D) couvrant la fenêtre. */
