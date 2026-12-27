@@ -12,7 +12,7 @@ on touche la carte ou on prend sa position GPS. L'app répond **FAVORABLE**, **C
 - le vent 0-100 m (Open-Meteo, modèle Météo-France), flèche sur la carte et en 3D ;
 - une vue 3D (chargée seulement à la demande) avec le gabarit machine.
 
-**Mode 2 – Proposer des DZ autour** (bouton 🔎) : autour du point analysé ou du centre de la carte, dans un rayon de
+**Mode 2 – Proposer des DZ autour** (bouton « DZ autour ») : autour du point analysé ou du centre de la carte, dans un rayon de
 300 m à 3 km, l'app cherche les zones dégagées (bâti, arbres, eau, lignes, talus) au diamètre et au dévers du profil,
 puis vérifie finement les meilleures comme en mode 1. Poser au sol, et corde lisse seulement si l'option est cochée.
 
@@ -23,6 +23,11 @@ Pour limiter le poids : relief/3D sur un diamètre de 300 m, lignes sur 1 km (r�
 > zones sensibles masquées par l'IGN). La reconnaissance visuelle reste obligatoire.
 
 Essai sans réseau : ajouter `?demo` à l'adresse de l'app (données fictives).
+
+## Interface
+
+Couleurs jour et nuit en variables en tête de `src/style.css` (réglage Affichage : comme l'appareil, jour ou nuit),
+pictogrammes dans `src/icons.js`, rose de poser dans `src/rose.js`. Police B612 (cockpits Airbus, licence OFL) dans `src/fonts/`.
 
 ## Développement
 

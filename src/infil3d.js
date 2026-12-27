@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { orthoUrl } from './data.js';
 import { addLines, attachMeasure, label } from './tools3d.js';
+import { btn } from './icons.js';
 
 const ROUTE_C = [0x3b8eea, 0xb05cff, 0x00c2a8];
 
@@ -68,7 +69,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
   sg.setAttribute('color', new THREE.BufferAttribute(sc, 4));
   const sheet = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
   sheet.renderOrder = 2; scene.add(sheet);
-  const sheetBtn = document.createElement('button'); sheetBtn.className = 'fab sheet-3d on'; sheetBtn.textContent = '🟥 Nappe vue'; el.appendChild(sheetBtn);
+  const sheetBtn = document.createElement('button'); sheetBtn.className = 'on'; sheetBtn.innerHTML = btn('nappe', 'Nappe'); sheetBtn.title = 'Nappe vue par l\'observateur';
   sheetBtn.onclick = (e) => { e.stopPropagation(); sheet.visible = !sheet.visible; sheetBtn.classList.toggle('on', sheet.visible); };
 
   // --- itinéraires à la hauteur de vol : fil fin semi-transparent (Leon), avec rideau très léger jusqu'au sol pour lire le relief ---
@@ -110,7 +111,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
     const disc = new THREE.Mesh(new THREE.CircleGeometry(mv, 32), new THREE.MeshBasicMaterial({ color: 0xffd400, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false }));
     disc.rotation.x = -Math.PI / 2; disc.position.set(ox, oz - (f.p.eyeH || 0) + 0.3, -oy); scene.add(disc);
   }
-  scene.add(scaled(label('👁 Observateur', new THREE.Vector3(ox, oz + 6 * k, -oy), 0xffd400)));
+  scene.add(scaled(label('Observateur', new THREE.Vector3(ox, oz + 6 * k, -oy), 0xffd400)));
   for (const { r } of routes) {
     const fs = r.runs.find((x) => x.seen); if (!fs || !(r.revealAt > 0)) continue;
     const [x, y] = fs.pts[0], p = new THREE.Vector3(x, top(x, y) + H, -y);
@@ -129,7 +130,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
   // --- lignes électriques (hauteur supposée) ---
   const n3d = addLines(scene, f, g.half, ground, pickables, Math.min(4, k));
   for (const { r } of routes) for (const c of r.crossings || []) {
-    scene.add(scaled(label(`⚡ ${c.kind}`, new THREE.Vector3(c.x, top(c.x, c.y) + H + 8 * k, -c.y), 0xff7a00)));
+    scene.add(scaled(label(`Ligne ${c.kind}`, new THREE.Vector3(c.x, top(c.x, c.y) + H + 8 * k, -c.y), 0xff7a00)));
   }
 
   legend.innerHTML = `<div class="small">Relief : ${g.source || 'LiDAR'} · relief affiché maille ${g.res * step} m (calcul ${g.res} m), sol + photo · vol à ${H} m au-dessus des obstacles (lissés)</div>`
@@ -140,6 +141,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
   attachMeasure({ el, renderer, camera, scene, d: f, R, ground, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
+  el.querySelector('.rail').appendChild(sheetBtn); // à la suite des outils communs
 
   // étiquettes à taille constante à l'écran (lisibles de loin, pas géantes de près)
   function scaled(sp) { sp.material.sizeAttenuation = false; sp.scale.set(0.2, 0.0375, 1); return sp; }

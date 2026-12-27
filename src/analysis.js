@@ -218,7 +218,7 @@ export function analyse(g, s, lines = [], wind = null) {
   if (res.obstacleInZone) res.reasons.push(`Obstacle dans la zone (≈${Math.round(res.obstacleArea)} m², jusqu'à ${res.obstacleMax.toFixed(1)} m)`);
   if (res.lineInZone) res.reasons.push('Ligne électrique au-dessus de la zone');
   if (roof && res.voidArea > 2) res.reasons.push(`Zone plus grande que le toit (≈${Math.round(res.voidArea)} m² dans le vide)`);
-  if (!roof && onBuilding > 3) res.warnings.push(`Point touché sur un bâtiment ou un arbre (${onBuilding.toFixed(0)} m) : essayer « Poser sur le toit »`);
+  if (!roof && onBuilding > 3) res.warnings.push(`Point touché sur un bâtiment ou un arbre (${onBuilding.toFixed(0)} m) : essayer « Sur le toit »`);
   // contrainte de couloir optionnelle (réglage) : sans elle, approche/départ vertical supposé possible
   if (!res.anyClearSector) (s.requireCorridor ? res.reasons : res.warnings).push(s.requireCorridor ? 'Aucun couloir d\'approche dégagé' : 'Aucun couloir d\'approche dégagé : approche et départ verticaux');
   if (res.localSlope > s.maxSlope + 15 && okSlope && !res.obstacleInZone) res.warnings.push(`Rupture de pente locale (${res.localSlope.toFixed(0)}°) : talus, fossé ou muret possible`);

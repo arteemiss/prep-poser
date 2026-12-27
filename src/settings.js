@@ -2,7 +2,7 @@
 export const FIELDS = [
   { key: 'diameter', label: 'Diamètre de la zone', unit: 'm', min: 10, max: 150, step: 1 },
   { key: 'maxSlope', label: 'Dévers max', unit: '°', min: 1, max: 20, step: 0.5 },
-  { key: 'gabaritHeight', label: 'Hauteur du gabarit (volume machine)', unit: 'm', min: 2, max: 40, step: 1 },
+  { key: 'gabaritHeight', label: 'Hauteur du volume machine', unit: 'm', min: 2, max: 40, step: 1 },
   { key: 'groundTol', label: 'Obstacle toléré au sol (herbe, cailloux)', unit: 'm', min: 0.1, max: 2, step: 0.1 },
   { key: 'approachAngle', label: 'Pente des couloirs d\'approche', unit: '°', min: 2, max: 30, step: 1 },
   { key: 'approachLength', label: 'Longueur des couloirs', unit: 'm', min: 30, max: 250, step: 10 },
