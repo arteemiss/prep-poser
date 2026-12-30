@@ -2,10 +2,10 @@
    Police du système : rien à télécharger. Toutes les paires texte / fond sont à 4,5:1 au moins. */
 :root {
   color-scheme: light;
-  --paper: #faf7f0; --field: #efe9dc; --line: #e2dbcb; --ink: #2f3a32; --mut: #5f6659;
-  --pri: #567259; --pri-ink: #ffffff; --mark: #cfddc8; --mark-ink: #2f3a32;
-  --ok: #3a6b46; --warn: #80530f; --bad: #9c3b2b; --wind: #2f6b82;
-  --ok-bg: #dce8d6; --ok-on: #28492f; --warn-bg: #f3e3bf; --warn-on: #5a3a08; --bad-bg: #f3dcd3; --bad-on: #7a2a1d;
+  --paper: #efecd9; --field: #e2dfc7; --line: #d2cfb5; --ink: #2b362e; --mut: #535a4b;
+  --pri: #4d6950; --pri-ink: #f7f5e8; --mark: #c3d3b6; --mark-ink: #2b362e;
+  --ok: #2f603b; --warn: #744a0a; --bad: #913324; --wind: #27607a;
+  --ok-bg: #cbddbd; --ok-on: #234229; --warn-bg: #efd9a4; --warn-on: #523405; --bad-bg: #eccdbf; --bad-on: #702418;
   --shadow: 0 1px 3px rgba(47, 58, 50, .18), 0 4px 14px rgba(47, 58, 50, .12); --r: 14px;
   --gap: 10px; --dock: 58px; --col: 372px; --railw: 60px;
   --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px);
@@ -36,7 +36,9 @@ button.danger { background: none; color: var(--bad); }
 /* ---------- Carte ---------- */
 #map { position: absolute; inset: 0; background: var(--field); font-family: inherit; }
 .leaflet-container { font: inherit; }
-.leaflet-control-attribution { font-size: 10px; }
+.leaflet-container .leaflet-control-attribution { font-size: 10px; background: var(--paper); color: var(--mut); }
+.leaflet-container .leaflet-control-attribution a { color: var(--ink); }
+option { background: var(--paper); color: var(--ink); }
 .leaflet-bottom { bottom: var(--cover, 0px); }
 #crosshair { position: absolute; z-index: 998; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; pointer-events: none; }
 #crosshair::before, #crosshair::after { content: ''; position: absolute; background: #fff; box-shadow: 0 0 0 1px var(--ink); }
@@ -205,8 +207,8 @@ dialog section + section { padding-top: 14px; }
 .stackd input[type=radio] { display: none; }
 .fmtchk { cursor: pointer; }
 .fmtchk small { display: block; line-height: 1.35; }
-.fmtchk input { appearance: none; -webkit-appearance: none; flex: none; width: 48px; height: 28px; margin: 0; border-radius: 14px; background: #8b9184 radial-gradient(circle at 14px 50%, #fff 9.5px, transparent 10.5px); cursor: pointer; }
-.fmtchk input:checked { background: #567259 radial-gradient(circle at 34px 50%, #fff 9.5px, transparent 10.5px); }
+.fmtchk input { appearance: none; -webkit-appearance: none; flex: none; width: 48px; height: 28px; margin: 0; border-radius: 14px; background: #8b9184 radial-gradient(circle at 14px 50%, #f7f5e8 9.5px, transparent 10.5px); cursor: pointer; }
+.fmtchk input:checked { background: #567259 radial-gradient(circle at 34px 50%, #f7f5e8 9.5px, transparent 10.5px); }
 .fmts { padding-top: 12px; } .fmts .fmtchk { padding-left: 14px; }
 .pin-colors { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 .pin-colors label { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; }
