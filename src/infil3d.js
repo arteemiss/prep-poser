@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { orthoUrl } from './data.js';
-import { addLines, attachMeasure, label } from './tools3d.js';
+import { addLines, attachMeasure, disposeScene, label, renderLoop } from './tools3d.js';
 import { btn } from './icons.js';
 
 const ROUTE_C = [0x3b8eea, 0xb05cff, 0x00c2a8];
@@ -32,6 +32,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
   controls.target.set(0, 0, 0); controls.maxPolarAngle = Math.PI * 0.49; controls.enableDamping = true;
   scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 1.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(-100, 200, -60); scene.add(sun);
+  const loop = renderLoop({ el, renderer, scene, camera, controls });
 
   // --- surface : sol LiDAR (MNT) lissé + photo ; bâtiments et arbres restent visibles sur la photo.
   // Le sursol rééchantillonné à la maille d'étude (≈ 5 m) donnait des « montagnes » illisibles : il sert au calcul, pas au dessin.
@@ -51,7 +52,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
   if (!demo) {
     new THREE.TextureLoader().setCrossOrigin('anonymous').load(orthoUrl(f.lat, f.lon, g.half, 2048), (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex;
-      col.fill(1); geo.attributes.color.needsUpdate = true; mat.needsUpdate = true;
+      col.fill(1); geo.attributes.color.needsUpdate = true; mat.needsUpdate = true; loop.invalidate();
     });
   }
 
@@ -70,7 +71,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
   const sheet = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
   sheet.renderOrder = 2; scene.add(sheet);
   const sheetBtn = document.createElement('button'); sheetBtn.className = 'on'; sheetBtn.innerHTML = btn('nappe', 'Nappe'); sheetBtn.title = 'Nappe vue par l\'observateur';
-  sheetBtn.onclick = (e) => { e.stopPropagation(); sheet.visible = !sheet.visible; sheetBtn.classList.toggle('on', sheet.visible); };
+  sheetBtn.onclick = (e) => { e.stopPropagation(); sheet.visible = !sheet.visible; loop.invalidate(); sheetBtn.classList.toggle('on', sheet.visible); };
 
   // --- itinéraires à la hauteur de vol : fil fin semi-transparent (Leon), avec rideau très léger jusqu'au sol pour lire le relief ---
   const routes = (f.routes || []).map((r, idx) => ({ r, idx })).filter(({ idx }) => f.sel == null || f.sel === idx);
@@ -140,21 +141,14 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
     + (n3d ? '<div><i style="background:#ffd400"></i>BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>' : '')
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
-  attachMeasure({ el, renderer, camera, scene, d: f, R, ground, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
+  attachMeasure({ invalidate: loop.invalidate, el, renderer, camera, scene, d: f, R, ground, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
   el.querySelector('.rail').appendChild(sheetBtn); // à la suite des outils communs
 
   // étiquettes à taille constante à l'écran (lisibles de loin, pas géantes de près)
   function scaled(sp) { sp.material.sizeAttenuation = false; sp.scale.set(0.2, 0.0375, 1); return sp; }
-  let raf = 0, alive = true;
-  const loop = () => { if (!alive) return; controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop); };
-  loop();
-  const onResize = () => { const w = el.clientWidth, h = el.clientHeight; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); };
-  window.addEventListener('resize', onResize);
   return {
     dispose() {
-      alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); controls.dispose();
-      scene.traverse((o) => { o.geometry?.dispose(); for (const mt of [].concat(o.material || [])) { mt.map?.dispose?.(); mt.dispose?.(); } });
-      renderer.dispose(); el.innerHTML = '';
+      loop.stop(); controls.dispose(); disposeScene(scene); renderer.dispose(); el.innerHTML = '';
     },
   };
 }

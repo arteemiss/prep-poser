@@ -21,6 +21,56 @@ function pinMesh(pin, x, y, z) {
 const LINE_H = { BT: 8, HTA: 12, HTB: 30, '?': 10 };
 const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 
+/**
+ * Boucle d'affichage « à la demande » : une image n'est calculée que si quelque chose a changé (batterie).
+ * Toute modification de la scène hors mouvement de caméra doit appeler invalidate().
+ * onFrame(t), facultatif, renvoie true pour demander une image de plus (animation ou chargement en cours).
+ */
+export function renderLoop({ el, renderer, scene, camera, controls, onFrame, onResize }) {
+  let raf = 0, alive = true;
+  const invalidate = () => { if (alive && !raf) raf = requestAnimationFrame(frame); };
+  function frame(t) {
+    raf = 0; if (!alive) return;
+    controls.update(); // tant que l'inertie fait bouger la caméra, 'change' redemande une image
+    const more = onFrame?.(t);
+    renderer.render(scene, camera);
+    if (more) invalidate();
+  }
+  const resize = () => {
+    const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return;
+    camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); onResize?.(); invalidate();
+  };
+  const cv = renderer.domElement;
+  controls.addEventListener('change', invalidate);
+  cv.addEventListener('webglcontextrestored', invalidate);
+  document.addEventListener('visibilitychange', invalidate); // l'image peut être perdue en arrière-plan
+  window.addEventListener('resize', resize);
+  invalidate();
+  return {
+    invalidate,
+    stop() {
+      alive = false; cancelAnimationFrame(raf); controls.removeEventListener('change', invalidate);
+      cv.removeEventListener('webglcontextrestored', invalidate);
+      document.removeEventListener('visibilitychange', invalidate); window.removeEventListener('resize', resize);
+    },
+  };
+}
+
+/** Libère la mémoire graphique de tout ce qui est dans la scène. */
+export function disposeScene(scene) {
+  scene.traverse((o) => {
+    o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose();
+    for (const m of [].concat(o.material || [])) { m.map?.dispose?.(); m.dispose?.(); }
+  });
+}
+
+/** Un même objet répété, dessiné en une seule fois. items : [x, y (haut), z, échelle verticale]. */
+function repeated(geo, mat, items) {
+  const im = new THREE.InstancedMesh(geo, mat, items.length), mx = new THREE.Matrix4();
+  items.forEach(([x, y, z, sy], k) => im.setMatrixAt(k, mx.makeScale(1, sy, 1).setPosition(x, y, z)));
+  return im;
+}
+
 /** Étiquette texte toujours face caméra. */
 export function label(text, position, color) {
   const c = document.createElement('canvas'), ctx = c.getContext('2d'); c.width = 512; c.height = 96;
@@ -37,6 +87,8 @@ export function label(text, position, color) {
  */
 export function addLines(target, d, half, ground, pickables, scale = 1) {
   let n3d = 0;
+  const traces = new Map(), poles = new Map(); // regroupés par couleur / par hauteur : un seul dessin chacun
+  const into = (map, key) => { if (!map.has(key)) map.set(key, []); return map.get(key); };
   const inside = (x, y) => Math.abs(x) < half && Math.abs(y) < half;
   for (const l of d.lines || []) {
     const runs = []; let cur = [];
@@ -58,32 +110,41 @@ export function addLines(target, d, half, ground, pickables, scale = 1) {
       const curve = new THREE.CatmullRomCurve3(air, false, 'centripetal');
       const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, run.length * 2), (l.kind === 'HTB' ? 0.5 : 0.3) * scale, 6), new THREE.MeshBasicMaterial({ color }));
       tube.userData.line = l; target.add(tube); pickables.push(tube);
-      const gl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(run.map(([x, y]) => new THREE.Vector3(x, ground(x, y) + 0.5, -y))), new THREE.LineDashedMaterial({ color, dashSize: 3, gapSize: 2 }));
-      gl.computeLineDistances(); target.add(gl);
+      const tr = into(traces, color); let dist = 0;
+      for (let q = 0; q < run.length; q++) {
+        const [x, y] = run[q], p = new THREE.Vector3(x, ground(x, y) + 0.5, -y);
+        if (q) { const a = tr.last, d1 = dist + a.distanceTo(p); tr.push({ p: a, d: dist }, { p, d: d1 }); dist = d1; }
+        tr.last = p;
+      }
     }
     for (const [x, y] of l.pts) { // poteaux / pylônes schématiques
       if (!inside(x, y)) continue;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.2 * scale, 0.3 * scale, hh, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }));
-      pole.position.set(x, ground(x, y) + hh / 2, -y); target.add(pole);
+      into(poles, hh).push([x, ground(x, y) + hh / 2, -y, 1]);
     }
   }
+  for (const [color, tr] of traces) { // traces au sol en pointillé
+    const geo = new THREE.BufferGeometry().setFromPoints(tr.map((v) => v.p));
+    geo.setAttribute('lineDistance', new THREE.Float32BufferAttribute(tr.map((v) => v.d), 1));
+    target.add(new THREE.LineSegments(geo, new THREE.LineDashedMaterial({ color, dashSize: 3, gapSize: 2 })));
+  }
+  for (const [hh, items] of poles) target.add(repeated(new THREE.CylinderGeometry(0.2 * scale, 0.3 * scale, hh, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }), items));
   return n3d;
 }
 
 /** Lampadaires : mât gris + tête jaune, à leur hauteur (connue ou 8 m supposés). */
 export function addLamps(target, lamps, half, ground, pickables) {
-  let n = 0;
+  const kept = [], masts = [], heads = [];
   for (const l of lamps || []) {
     if (Math.abs(l.x) >= half || Math.abs(l.y) >= half) continue;
     const gz = ground(l.x, l.y);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, l.h, 6), new THREE.MeshLambertMaterial({ color: 0x555555 }));
-    mast.position.set(l.x, gz + l.h / 2, -l.y);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.6, 10, 6), new THREE.MeshBasicMaterial({ color: 0xffe14d }));
-    head.position.set(l.x, gz + l.h, -l.y);
-    mast.userData.lamp = l; head.userData.lamp = l;
-    target.add(mast, head); pickables.push(mast, head); n++;
+    kept.push(l); masts.push([l.x, gz + l.h / 2, -l.y, l.h]); heads.push([l.x, gz + l.h, -l.y, 1]);
   }
-  return n;
+  if (!kept.length) return 0;
+  const mast = repeated(new THREE.CylinderGeometry(0.12, 0.18, 1, 6), new THREE.MeshLambertMaterial({ color: 0x555555 }), masts);
+  const head = repeated(new THREE.SphereGeometry(0.6, 10, 6), new THREE.MeshBasicMaterial({ color: 0xffe14d }), heads);
+  mast.userData.lamps = head.userData.lamps = kept; // retrouvés par instanceId au toucher
+  target.add(mast, head); pickables.push(mast, head);
+  return kept.length;
 }
 
 /**
@@ -91,7 +152,7 @@ export function addLamps(target, lamps, half, ground, pickables) {
  * + bouton « Mesurer » (1er point = départ, les suivants mesurés depuis le précédent).
  * pick(ray) renvoie l'intersection la plus proche ; ground(x, y) l'altitude du sol dans le repère de la vue.
  */
-export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick, formats, showDz = true, stackTop = null, surface = null, half = 3000 }) {
+export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick, formats, showDz = true, stackTop = null, surface = null, half = 3000, invalidate = () => {} }) {
   const [cx, cy] = toL93(d.lat, d.lon);
   const coordsAt = (x, y) => { const [la, lo] = fromL93(cx + x, cy + y); return fmtCoords(la, lo, formats); };
   const stack = document.createElement('div'); stack.className = 'v3d-stack'; if (stackTop) stack.style.top = stackTop; el.appendChild(stack);
@@ -101,6 +162,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
   const pinsG = new THREE.Group(); scene.add(pinsG);
   const pinXY = (p) => { const [px, py] = toL93(p.lat, p.lon); return [px - cx, py - cy]; };
   const drawPins = () => {
+    invalidate();
     pinsG.children.slice().forEach((o) => { pinsG.remove(o); o.traverse((c) => { c.geometry?.dispose(); c.material?.map?.dispose(); c.material?.dispose(); }); });
     for (const p of pinHooks.list()) {
       const [x, y] = pinXY(p); if (Math.abs(x) > half || Math.abs(y) > half) continue;
@@ -139,7 +201,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
   let downAt = null, lastPt = null, total = 0, measuring = false;
   const info = document.createElement('div'); info.className = 'measure-info'; info.hidden = true; stack.appendChild(info);
   const disposeObj = (o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); };
-  const clearAll = () => { measures.children.slice().forEach((o) => { measures.remove(o); disposeObj(o); }); lastPt = null; total = 0; info.hidden = true; };
+  const clearAll = () => { measures.children.slice().forEach((o) => { measures.remove(o); disposeObj(o); }); lastPt = null; total = 0; info.hidden = true; invalidate(); };
   pBtn.onclick = (e) => {
     e.stopPropagation(); pinning = !pinning; setTool(pBtn, pinning ? 'fermer' : 'epingle', pinning ? 'Terminer' : 'Épingle', pinning);
     if (pinning && measuring) mBtn.onclick(e);
@@ -182,7 +244,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
     let html = `<span class="small">${coordsAt(x, y).join(' · ')}</span><br>Hauteur au-dessus du sol : <b>${aboveGround.toFixed(1)} m</b> · DZ : ${Math.round(horiz)} m (${fromEdge > 0 ? Math.round(fromEdge) + ' m du bord' : 'dans la zone'}), az. ${az(Math.atan2(x, y) * 180 / Math.PI)}°`;
     const ln = hit.object?.userData?.line;
     if (ln) html += `<br>Ligne ${ln.kind} (${ln.src}), hauteur supposée`;
-    const lp = hit.object?.userData?.lamp;
+    const lp = hit.object?.userData?.lamps?.[hit.instanceId];
     if (lp) html += `<br>${lp.lidar ? 'Mât repéré au LiDAR (lampadaire/poteau ?)' : 'Lampadaire (OSM)'}, hauteur ${lp.known ? lp.h + ' m' : '≈ 8 m supposée'}`;
     if (measuring) {
       if (!lastPt) { html = '<b>Départ</b> · ' + html; measures.add(label('Départ', p.clone().add(new THREE.Vector3(0, 6, 0)), 0x3fd07a)); }
@@ -196,7 +258,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
       }
       lastPt = p.clone();
     }
-    info.innerHTML = html; info.hidden = false;
+    info.innerHTML = html; info.hidden = false; invalidate();
   };
   renderer.domElement.addEventListener('pointerdown', onDown);
   renderer.domElement.addEventListener('pointerup', onUp);

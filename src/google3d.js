@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { TilesRenderer } from '3d-tiles-renderer';
-import { addLines, addLamps, attachMeasure, label } from './tools3d.js';
+import { addLines, addLamps, attachMeasure, label, renderLoop } from './tools3d.js';
 import { CesiumIonAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
 
 const VCOL = { favorable: 0x62c07f, corde: 0xe9b04a, defavorable: 0xe0705c };
@@ -40,7 +40,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
   tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer);
   // ReorientationPlugin : Z vers le nord, X vers l'ouest. Nos vues : X vers l'est, -Z vers le nord -> demi-tour autour de la verticale.
   const geoFrame = new THREE.Group(); geoFrame.rotation.y = Math.PI; geoFrame.add(tiles.group); scene.add(geoFrame);
-  let failed = false, lastErr = '';
+  let failed = false, lastErr = '', loop = null;
   tiles.addEventListener('load-error', (e) => {
     const msg = String(e?.error?.message || e?.error || '');
     lastErr = msg.slice(0, 90) + (e?.url ? ' @' + String(e.url).replace(/^https?:\/\//, '').replace(/[?#].*/, '').slice(0, 45) : '');
@@ -75,7 +75,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
   const linesGroup = new THREE.Group(); scene.add(linesGroup);
   const linePicks = [];
   if (g.half && d.lines) { const o = off; off = 0; addLines(linesGroup, d, g.half, ground, linePicks); if (d.lamps) addLamps(linesGroup, d.lamps.list, g.half, ground, linePicks); off = o; }
-  const tools = attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, formats, half: g.half || 3000, showDz: false, stackTop: 'calc(136px + env(safe-area-inset-top))',
+  const tools = attachMeasure({ invalidate: () => loop?.invalidate(), el, renderer, camera, scene, d, R: r.R, ground, formats, half: g.half || 3000, showDz: false, stackTop: 'calc(136px + env(safe-area-inset-top))',
     pick: (rc) => rc.intersectObjects([tiles.group, linesGroup], true)[0] });
   const ray = new THREE.Raycaster(); let placed = false, lastTry = 0, t0 = -1;
   const place = (t) => {
@@ -98,25 +98,30 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
   const diag = document.createElement('div');
   diag.style.cssText = 'position:absolute;left:8px;right:8px;bottom:calc(26px + env(safe-area-inset-bottom));font-size:11px;color:#fff;background:rgba(0,0,0,.55);padding:3px 6px;border-radius:6px;pointer-events:none';
   el.appendChild(diag);
-  let raf = 0, alive = true;
-  const loop = (t) => {
-    if (!alive) return;
-    controls.update(); camera.updateMatrixWorld(); tiles.update(); place(t || 0);
-    renderer.render(scene, camera);
+  // tant que des tuiles arrivent ou se fondent (et un peu après), on continue ; ensuite, image seulement si la caméra bouge
+  let until = 0;
+  const wake = () => { until = performance.now() + 1500; loop?.invalidate(); };
+  const loading = () => { const st = tiles.stats; return st.queued + st.downloading + st.parsing > 0 || (!failed && !tiles.visibleTiles.size); };
+  loop = renderLoop({
+    el, renderer, scene, camera, controls, onResize: () => tiles.setResolutionFromRenderer(camera, renderer),
+    onFrame: (t) => {
+      camera.updateMatrixWorld(); tiles.update(); place(t); showInfo();
+      return performance.now() < until || loading();
+    },
+  });
+  for (const ev of ['needs-update', 'needs-render', 'load-tileset', 'load-model', 'load-error', 'tile-visibility-change']) tiles.addEventListener(ev, wake);
+  controls.addEventListener('change', wake);
+  wake();
+  function showInfo() {
     if (attrEl) { const a = tiles.getAttributions().map((x) => x.value).filter((v) => typeof v === 'string'); attrEl.textContent = 'Google' + (a.length ? ' · ' + [...new Set(a)].join(' · ') : '') + ` · tuiles ${tiles.visibleTiles.size}`;
       const st = tiles.stats, root = String(tiles.rootURL || '').replace(/^https?:\/\//, '').replace(/[?#].*/, '').slice(0, 40);
       diag.hidden = tiles.visibleTiles.size > 0 && !lastErr;
       if (diag) diag.textContent = `Diagnostic : source ${root || '?'} · chargées ${st.loaded} · en cours ${st.queued + st.downloading + st.parsing} · échecs ${st.failed} · champ ${st.inFrustum}/${st.used} · sol ${placed ? Math.round(controls.target.y) + ' m' : '?'} · cam ${Math.round(camera.position.y)} m` + (lastErr ? ` · erreur : ${lastErr}` : ''); }
-    raf = requestAnimationFrame(loop);
-  };
-  loop();
-  const onResize = () => { const w = el.clientWidth, h = el.clientHeight; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); tiles.setResolutionFromRenderer(camera, renderer); };
-  window.addEventListener('resize', onResize);
+  }
   return {
     _debug: () => ({ visible: tiles.visibleTiles.size, active: tiles.activeTiles.size, placed, gabY: gab.position.y, stats: tiles.stats, group: tiles.group.children.length }),
     dispose() {
-      alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', onResize);
-      controls.dispose(); tiles.dispose(); draco.dispose(); renderer.dispose(); el.innerHTML = '';
+      loop.stop(); controls.dispose(); tiles.dispose(); draco.dispose(); renderer.dispose(); el.innerHTML = '';
     },
   };
 }
