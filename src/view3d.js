@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { orthoUrl } from './data.js';
 import { cellXY } from './analysis.js';
-import { addLines, addLamps, attachMeasure, label } from './tools3d.js';
+import { addLines, addLamps, attachMeasure, disposeScene, label, renderLoop } from './tools3d.js';
 
 const VCOL = { favorable: 0x62c07f, corde: 0xe9b04a, defavorable: 0xe0705c };
 
@@ -26,6 +26,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   controls.target.set(0, 5, 0); controls.maxPolarAngle = Math.PI * 0.49; controls.enableDamping = true;
   scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 1.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(-100, 200, -60); scene.add(sun);
+  const loop = renderLoop({ el, renderer, scene, camera, controls });
 
   const ground = (x, y) => { // altitude MNT relative au centre de la zone
     const j = Math.min(g.n - 1, Math.max(0, Math.floor((x + g.half) / g.res))), i = Math.min(g.n - 1, Math.max(0, Math.floor((g.half - y) / g.res)));
@@ -71,7 +72,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   // photo aérienne IGN drapée sur la surface
   if (!demo || d.photoUrl) {
     new THREE.TextureLoader().setCrossOrigin('anonymous').load(d.photoUrl || orthoUrl(d.lat, d.lon, g.half, Math.min(2048, Math.max(s.quality.photo, Math.round(2 * g.half)))), (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; tintForPhoto(); mat.needsUpdate = true;
+      tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; tintForPhoto(); mat.needsUpdate = true; loop.invalidate();
     });
   }
 
@@ -135,18 +136,11 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
   // --- coordonnées en haut + outil de mesure ---
-  attachMeasure({ el, renderer, camera, scene, d, R: r.R, ground, surface: sampleTop, half: g.half, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
+  attachMeasure({ invalidate: loop.invalidate, el, renderer, camera, scene, d, R: r.R, ground, surface: sampleTop, half: g.half, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
 
-  let raf = 0, alive = true;
-  const loop = () => { if (!alive) return; controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop); };
-  loop();
-  const onResize = () => { const w = el.clientWidth, h = el.clientHeight; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); };
-  window.addEventListener('resize', onResize);
   return {
     dispose() {
-      alive = false; cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); controls.dispose();
-      scene.traverse((o) => { o.geometry?.dispose(); for (const m of [].concat(o.material || [])) { m.map?.dispose?.(); m.dispose?.(); } });
-      renderer.dispose(); el.innerHTML = '';
+      loop.stop(); controls.dispose(); disposeScene(scene); renderer.dispose(); el.innerHTML = '';
     },
   };
 }
