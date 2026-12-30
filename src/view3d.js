@@ -5,7 +5,7 @@ import { orthoUrl } from './data.js';
 import { cellXY } from './analysis.js';
 import { addLines, addLamps, attachMeasure, label } from './tools3d.js';
 
-const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
+const VCOL = { favorable: 0x62c07f, corde: 0xe9b04a, defavorable: 0xe0705c };
 
 export function createView(el, legend, d, demo, formats = ['dm']) {
   const nappe = true;
@@ -17,8 +17,8 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   renderer.setSize(W, H);
   el.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9cc3e6);
-  scene.fog = new THREE.Fog(0x9cc3e6, g.half * 2.5, g.half * 5);
+  scene.background = new THREE.Color(0xd5dfd8);
+  scene.fog = new THREE.Fog(0xd5dfd8, g.half * 2.5, g.half * 5);
   const camera = new THREE.PerspectiveCamera(50, W / H, 1, 5000);
   const dist = Math.max(140, r.R * 3, g.half * 1.3);
   camera.position.set(dist * 0.45, dist * 0.75, dist * 0.6);

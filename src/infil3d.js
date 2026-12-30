@@ -25,7 +25,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio)); renderer.setSize(W, Hh); el.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9cc3e6); scene.fog = new THREE.Fog(0x9cc3e6, g.half * 3, g.half * 7);
+  scene.background = new THREE.Color(0xd5dfd8); scene.fog = new THREE.Fog(0xd5dfd8, g.half * 3, g.half * 7);
   const camera = new THREE.PerspectiveCamera(50, W / Hh, 2, g.half * 12);
   const d0 = g.half * 1.1; camera.position.set(d0 * 0.4, d0 * 0.7, d0 * 0.75);
   const controls = new OrbitControls(camera, renderer.domElement);

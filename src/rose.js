@@ -19,7 +19,7 @@ export function nearestLineAz(lines) {
 
 export function roseSvg(r, wind, lines) {
   const s = r.settings;
-  let g = r.sectors.map((c) => `<path class="${c.clear ? 'cl' : 'bl'}" d="${arc(c.az - 9.5, c.az + 9.5, 68, c.clear ? 86 : 76)}"/>`).join('');
+  let g = r.sectors.map((c) => `<path class="${c.clear ? 'cl' : 'bl'}" d="${arc(c.az - 9.5, c.az + 9.5, c.clear ? 68 : 70, c.clear ? 86 : 73)}"/>`).join('');
   g += '<circle class="zone" r="38"/><path class="h" d="M-11 -16V16M11 -16V16M-11 0H11"/>';
   if (r.bestAxis) g += `<g class="axe" transform="rotate(${r.bestAxis.heading})"><path d="M0 64V42" stroke-dasharray="6 4"/><path d="M0 -42V-54"/><path class="tip" d="M0 -66 8 -51H-8Z"/></g>`;
   if (r.slope > 1) g += `<path class="pente" transform="rotate(${r.plane.downAz.toFixed(0)})" d="M0 -36 7 -25H-7Z"/>`;

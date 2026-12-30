@@ -26,8 +26,8 @@ Essai sans réseau : ajouter `?demo` à l'adresse de l'app (données fictives).
 
 ## Interface
 
-Couleurs jour et nuit en variables en tête de `src/style.css` (réglage Affichage : comme l'appareil, jour ou nuit),
-pictogrammes dans `src/icons.js`, rose de poser dans `src/rose.js`. Police B612 (cockpits Airbus, licence OFL) dans `src/fonts/`.
+Couleurs jour et nuit en variables en tête de `src/style.css` (réglage Affichage : jour par défaut, nuit ou comme l'appareil),
+pictogrammes dans `src/icons.js`, rose de poser dans `src/rose.js`. Police du système (rien à télécharger).
 
 ## Développement
 

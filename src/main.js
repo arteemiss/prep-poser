@@ -124,6 +124,11 @@ function editPin(pin) {
     }, { once: true });
   });
 }
+/** Outils repliés : un seul bouton « Outils », l'outil en cours reste visible. */
+function foldTools(open) { const o = $('rail').classList.toggle('open', open); setBtn('toolsBtn', o ? 'fermer' : 'outils', o ? 'Fermer' : 'Outils'); $('toolsBtn').setAttribute('aria-expanded', o); }
+$('toolsBtn').onclick = () => foldTools();
+for (const id of ['measureBtn', 'pinBtn', 'ringBtn']) $(id).addEventListener('click', () => foldTools(false)); // outil choisi : le reste se replie
+setBtn('toolsBtn', 'outils', 'Outils'); $('toolsBtn').setAttribute('aria-expanded', 'false');
 $('pinBtn').onclick = () => {
   pinning = !pinning; setBtn('pinBtn', pinning ? 'fermer' : 'epingle', pinning ? 'Terminer' : 'Épingle', pinning);
   if (pinning && measuring) $('measureBtn').onclick();
@@ -238,7 +243,7 @@ $('gps').onclick = () => {
     busy(false);
     const { latitude: la, longitude: lo, accuracy } = p.coords;
     if (gpsMarker) map.removeLayer(gpsMarker);
-    gpsMarker = L.circleMarker([la, lo], { radius: 7, color: '#fff', weight: 2, fillColor: '#3b8eea', fillOpacity: 1 }).addTo(map)
+    gpsMarker = L.circleMarker([la, lo], { radius: 7, color: '#fff', weight: 2, fillColor: '#2f6b82', fillOpacity: 1 }).addTo(map)
       .bindTooltip(`Vous (±${Math.round(accuracy)} m)`);
     goTo(la, lo);
   }, (err) => { busy(false); toast('Position GPS indisponible : ' + err.message); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
@@ -312,7 +317,7 @@ async function runAnalysis(lat, lon) {
 }
 
 /* ---------------- Dessin sur la carte ---------------- */
-const COLORS = { favorable: '#2fbf6b', corde: '#f0a32b', defavorable: '#e5484d' };
+const COLORS = { favorable: '#62c07f', corde: '#e9b04a', defavorable: '#e0705c' };
 const LINE_COLORS = { HTB: '#d61f69', HTA: '#ff7a00', BT: '#ffd400', '?': '#ffd400' };
 const localToLL = (lat, lon) => { const [x0, y0] = toL93(lat, lon); return (x, y) => fromL93(x0 + x, y0 + y); };
 
@@ -325,7 +330,7 @@ function windIcon(fromDeg, kt) {
   // la flèche pointe là où va le vent (fromDeg + 180)
   const rot = (fromDeg + 180) % 360;
   const html = `<svg width="90" height="90" viewBox="-45 -45 90 90" style="transform:rotate(${rot}deg)">
-    <g stroke="#fff" stroke-width="2.5" stroke-linejoin="round" fill="#0a6ccf"><path d="M-6,30 L-6,-8 L-16,-8 L0,-34 L16,-8 L6,-8 L6,30 Z"/></g></svg>
+    <g stroke="#fff" stroke-width="2.5" stroke-linejoin="round" fill="#2f6b82"><path d="M-6,30 L-6,-8 L-16,-8 L0,-34 L16,-8 L6,-8 L6,30 Z"/></g></svg>
     <div>${String(Math.round(fromDeg)).padStart(3, '0')}° / ${Math.round(kt)} kt</div>`;
   return L.divIcon({ className: 'wind-icon', html, iconSize: [90, 90], iconAnchor: [45, 45] });
 }
@@ -343,7 +348,7 @@ function draw(d) {
   for (const sec of r.sectors) {
     const rad = sec.az * Math.PI / 180, r1 = r.R + 4, r2 = r.R + (sec.clear ? 22 : 12);
     L.polyline([ll(r1 * Math.sin(rad), r1 * Math.cos(rad)), ll(r2 * Math.sin(rad), r2 * Math.cos(rad))],
-      { color: sec.clear ? '#2fbf6b' : '#e5484d', weight: sec.clear ? 5 : 4, opacity: 0.9 })
+      sec.clear ? { color: '#62c07f', weight: 5, opacity: 1 } : { color: '#f3dcd3', weight: 2, opacity: 0.75 })
       .bindTooltip(`${azName(sec.az)} : ${sec.clear ? 'dégagé' : 'bloqué (' + sec.blockedBy + ')'}`).addTo(overlay);
   }
   // cercle autour de la DZ (option)
@@ -383,7 +388,8 @@ function addReliefWarn3d(grid) {
 
 /* ---------------- Fiche de résultat ---------------- */
 /** Bandeau de la fiche : couleur (data-v), mot, explication. */
-function setVerdict(v, text, sub = '') { $('sheet').dataset.v = v; $('verdict').textContent = text; $('coordTxt').textContent = sub; }
+const VERDICT_ICON = { favorable: 'oui', corde: 'corde', defavorable: 'non', infil: 'itineraire', list: 'dz' };
+function setVerdict(v, text, sub = '') { $('sheet').dataset.v = v; $('verdictIcon').innerHTML = VERDICT_ICON[v] ? icon(VERDICT_ICON[v]) : '<span class="spinner"></span>'; $('verdict').textContent = text; $('coordTxt').textContent = sub; }
 function openSheet() { $('sheet').hidden = false; document.body.classList.add('sheet-open'); $('hint').hidden = true; }
 function closeSheet() { $('sheet').hidden = true; $('sheetBtns').hidden = false; document.body.classList.remove('sheet-open'); }
 function showSheetPending() {
@@ -418,6 +424,7 @@ function verdictSub(r, li, rw) {
   return r.roof ? 'Poser sur le toit, zone dégagée' : 'Zone dégagée, dévers acceptable';
 }
 
+let moreOpen = false; // « Plus de détails » reste ouvert d'une analyse à l'autre
 function showSheet(d) {
   const { result: r, settings: s, grid, wind, linesInfo } = d;
   openSheet(); $('details').hidden = false;
@@ -461,14 +468,22 @@ function showSheet(d) {
   }
   const reach = `Couloirs analysés seulement jusqu'à ${Math.round(grid.half - s.diameter / 2)} m (diamètre étudié ${s.window3d} m)`;
   if (s.diameter / 2 + s.approachLength > grid.half && !r.warnings.includes(reach)) r.warnings.push(reach);
-  if (r.warnings.length) html += '<ul class="notes">' + r.warnings.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>';
-  html += `<div class="seg" role="group" aria-label="Surface étudiée"><button type="button" id="onGround" aria-pressed="${!r.roof}">Au sol</button><button type="button" id="onRoof" aria-pressed="${!!r.roof}">Sur le toit</button></div>`;
+  // déjà lisibles dans les chiffres clés : rappelés seulement dans les détails
+  const known = (x) => x.startsWith('Ligne électrique à') || x.startsWith('Pas d\'axe dégagé');
+  const list = (l) => (l.length ? `<ul class="notes">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  html += list(r.warnings.filter((x) => !known(x)));
+  const seg = `<div class="seg" role="group" aria-label="Surface étudiée"><button type="button" id="onGround" aria-pressed="${!r.roof}">Au sol</button><button type="button" id="onRoof" aria-pressed="${!!r.roof}">Sur le toit</button></div>`;
+  const nearRoof = r.roof || r.onBuilding > 3; // choix sol / toit en avant seulement quand il est utile
+  if (nearRoof) html += seg;
+  html += '<p class="small">Aide à la préparation : la reconnaissance visuelle reste obligatoire.</p>';
+  html += `<details class="more" id="moreInfo" ${moreOpen ? 'open' : ''}><summary>Plus de détails${icon('bas')}</summary>${nearRoof ? '' : seg}${list(r.warnings.filter(known))}`;
   html += '<table>' + rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('') + '</table>';
   html += `<div class="links"><button type="button" id="streetView">${btn('externe', 'Street View')}</button><button type="button" id="googleEarth">${btn('externe', 'Google Earth')}</button></div>`;
   const lf = linesInfo.status ? `<br>Lignes : ${linesInfo.status.map((x) => `${x.name} ${x.ok ? '✓ ' + x.n : '✗'}`).join(', ')}.` : (linesInfo.failed ? `<br>${linesInfo.failed}/${linesInfo.total} source(s) de lignes injoignable(s).` : '');
   const tt = d.times && Object.keys(d.times).length ? `<br>Temps : ${Object.entries(d.times).map(([k, v]) => `${k} ${fr(v / 1000)} s`).join(', ')}${linesInfo.cached ? ' (lignes en mémoire)' : ''}.` : '';
-  html += `<p class="small">Hauteur des câbles non connue. Aide à la préparation seulement : la reconnaissance visuelle reste obligatoire.</p><p class="small">Relief : ${esc(grid.source)}.${lf}${tt}</p>`;
+  html += `<p class="small">Profil ${esc(state.current)}, Ø ${s.diameter} m. Hauteur des câbles non connue.<br>Relief : ${esc(grid.source)}.${lf}${tt}</p></details>`;
   $('details').innerHTML = html;
+  $('moreInfo').ontoggle = () => { moreOpen = $('moreInfo').open; };
   $('onGround').onclick = () => { if (r.roof) toggleRoof(false); };
   $('onRoof').onclick = () => { if (!r.roof) toggleRoof(true); };
   $('streetView').onclick = openStreetView; $('googleEarth').onclick = openEarth;
@@ -523,7 +538,7 @@ $('saveDz').onclick = async () => {
   } catch (e) { toast('Enregistrement impossible : ' + e.message); }
   busy(false);
 };
-const VERDICT_COL = { favorable: '#2fbf6b', corde: '#f0a32b', defavorable: '#e5484d' };
+const VERDICT_COL = { favorable: '#62c07f', corde: '#e9b04a', defavorable: '#e0705c' };
 async function fillSaved() {
   const ul = $('savedList'); ul.innerHTML = '';
   let list = []; try { list = await listDZ(); } catch { /* navigation privée */ }
@@ -618,7 +633,7 @@ function fillSettings() {
   for (const box of document.querySelectorAll('[data-fields]')) box.innerHTML = box.dataset.fields.split(',').map((k) => FIELDS.find((f) => f.key === k)).map((f) => `<label class="row">${f.label} <span><input type="number" data-k="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}" value="${s[f.key]}"/> ${f.unit}</span></label>`).join('');
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><span>${f.label}</span><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/></label>`).join('');
-  $('corrOn').checked = !!s.requireCorridor; $('themeSel').value = state.theme || 'auto';
+  $('corrOn').checked = !!s.requireCorridor; $('themeSel').value = ['nuit', 'appareil'].includes(state.theme) ? state.theme : 'jour';
   $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
   $('googleKey').value = state.googleKey || '';
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
@@ -636,9 +651,9 @@ function readSettings() {
   return p;
 }
 const updateTag = () => { const s = currentSettings(state); $('profileTag').innerHTML = `<span>${esc(state.current)}<span class="ext">, Ø ${s.diameter} m</span>${s.rope.enabled ? ' + corde' : ''}</span>`; };
-/** Jour / nuit : choix de l'utilisateur, sinon celui de l'appareil. */
+/** Jour (beige) par défaut ; nuit, ou comme l'appareil, si l'utilisateur le choisit dans les réglages. */
 const nightMq = window.matchMedia('(prefers-color-scheme: dark)');
-const applyTheme = () => { document.documentElement.dataset.theme = ['jour', 'nuit'].includes(state.theme) ? state.theme : nightMq.matches ? 'nuit' : 'jour'; };
+const applyTheme = () => { document.documentElement.dataset.theme = state.theme === 'nuit' || (state.theme === 'appareil' && nightMq.matches) ? 'nuit' : 'jour'; document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(); };
 nightMq.addEventListener?.('change', applyTheme); applyTheme();
 $('openSettings').onclick = $('profileTag').onclick = () => { fillSettings(); openDlg('settings'); };
 $('profileSel').onchange = () => { state.current = $('profileSel').value; fillSettings(); };
@@ -776,8 +791,8 @@ async function runSearch(lat, lon, radius, count) {
   const s = currentSettings(state), R = s.diameter / 2;
   const half = radius + R + 10, res = Math.max(2, Math.ceil(2 * half / 1000 * 2) / 2);
   $('hint').hidden = true; overlay.clearLayers(); searchLayer.clearLayers(); last = null; updateCoordBar();
-  L.circle([lat, lon], { radius, color: '#3b8eea', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
-  L.circleMarker([lat, lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#3b8eea', fillOpacity: 1, interactive: false }).addTo(searchLayer);
+  L.circle([lat, lon], { radius, color: '#faf7f0', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
+  L.circleMarker([lat, lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#2f6b82', fillOpacity: 1, interactive: false }).addTo(searchLayer);
   map.fitBounds(L.latLng(lat, lon).toBounds(radius * 2.2), freePadding());
   const t0 = performance.now();
   try {
@@ -832,8 +847,8 @@ async function runSearch(lat, lon, radius, count) {
 function drawSearch() {
   searchLayer.clearLayers(); if (!search) return;
   const { lat, lon, radius, results, settings: s } = search;
-  L.circle([lat, lon], { radius, color: '#3b8eea', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
-  L.circleMarker([lat, lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#3b8eea', fillOpacity: 1, interactive: false }).addTo(searchLayer);
+  L.circle([lat, lon], { radius, color: '#faf7f0', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
+  L.circleMarker([lat, lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#2f6b82', fillOpacity: 1, interactive: false }).addTo(searchLayer);
   for (const x of results) {
     const col = COLORS[x.r.verdict];
     L.circle([x.lat, x.lon], { radius: s.diameter / 2, color: col, weight: 2, fillColor: col, fillOpacity: 0.15, interactive: false }).addTo(searchLayer);
@@ -849,7 +864,7 @@ function showSearchList() {
   const { results, radius, stats, settings: s } = search;
   showReliefWarn(reliefWarning(search.grid) || (results.find((x) => x.rw) || {}).rw);
   openSheet(); $('details').hidden = false; $('sheet').classList.remove('collapsed');
-  setVerdict('infil', results.length ? `${results.length} DZ proposée${results.length > 1 ? 's' : ''}` : 'Aucune DZ trouvée', `Dans un rayon de ${fmtDist(radius).replace('.', ',')}, profil ${state.current}`);
+  setVerdict('list', results.length ? `${results.length} DZ proposée${results.length > 1 ? 's' : ''}` : 'Aucune DZ trouvée', `Dans un rayon de ${fmtDist(radius).replace('.', ',')}, profil ${state.current}`);
   $('sheetBtns').hidden = true;
   let html = '';
   if (results.length) {
