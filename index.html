@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f2a4a" />
+  <meta name="theme-color" content="#faf7f0" />
   <title>Prep Poser</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <script>
     // jour / nuit posé avant le premier affichage (pas d'éclair blanc la nuit)
     try { window.ppTheme = (JSON.parse(localStorage.getItem('prepposer.v1')) || {}).theme; } catch (e) { /* rien */ }
-    document.documentElement.dataset.theme = window.ppTheme === 'jour' || window.ppTheme === 'nuit' ? window.ppTheme : matchMedia('(prefers-color-scheme: dark)').matches ? 'nuit' : 'jour';
+    document.documentElement.dataset.theme = window.ppTheme === 'nuit' || (window.ppTheme === 'appareil' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'nuit' : 'jour';
   </script>
 </head>
 <body>
@@ -30,8 +30,9 @@
     </div>
   </header>
 
-  <div id="rail" class="rail">
+  <div id="rail" class="rail folded">
     <button id="baseToggle"></button>
+    <button id="toolsBtn"></button>
     <button id="measureBtn"></button>
     <button id="pinBtn"></button>
     <button id="ringBtn"></button>
@@ -42,6 +43,7 @@
 
   <section id="sheet" aria-live="polite" hidden>
     <div id="sheetHead">
+      <span id="verdictIcon" aria-hidden="true"></span>
       <div class="vtxt"><strong id="verdict"></strong><span id="coordTxt"></span></div>
       <button id="toggleDetails" aria-label="Réduire ou agrandir la fiche"><i data-i="bas"></i></button>
     </div>
@@ -65,7 +67,7 @@
   <div id="busy" role="status" hidden><div class="spinner"></div><span id="busyTxt">Analyse…</span></div>
 
   <dialog id="settings">
-    <form method="dialog" id="settingsForm">
+    <form method="dialog" id="settingsForm" novalidate>
       <h2>Réglages</h2>
       <div class="body">
         <section>
@@ -80,33 +82,32 @@
           <h3>Zone de poser</h3>
           <div data-fields="diameter,maxSlope,gabaritHeight,groundTol"></div>
         </section>
-        <section>
-          <h3>Approche et départ</h3>
+        <details class="fold"><summary>Approche et départ<i data-i="bas"></i></summary>
           <div data-fields="approachAngle,approachLength"></div>
           <label class="fmtchk"><span>Exiger un couloir dégagé pour être favorable<small>Sinon les couloirs sont donnés à titre indicatif : une approche verticale est supposée possible.</small></span><input type="checkbox" id="corrOn" /></label>
-        </section>
-        <section>
-          <h3>Corde lisse</h3>
+        </details>
+        <details class="fold"><summary>Corde lisse<i data-i="bas"></i></summary>
           <label class="fmtchk"><span>Proposer la corde lisse<small>Si le poser est impossible (muret, dévers, petit obstacle), l'appli cherche un stationnaire dégagé.</small></span><input type="checkbox" id="ropeOn" /></label>
           <label class="row">Stationnaire max <span><input type="number" id="ropeMax" min="0" max="15" step="0.5" /> m</span></label>
           <label class="row">Marge sous la machine <span><input type="number" id="ropeMargin" min="0" max="10" step="0.5" /> m</span></label>
-        </section>
-        <section>
-          <h3>Étendue étudiée</h3>
+        </details>
+        <details class="fold"><summary>Étendue étudiée<i data-i="bas"></i></summary>
           <div data-fields="window3d,mapDiameter,lineBuffer"></div>
-        </section>
+        </details>
         <section>
           <h3>Pour tous les profils</h3>
-          <label class="row">Affichage <select id="themeSel"><option value="auto">Comme l'appareil</option><option value="jour">Jour</option><option value="nuit">Nuit</option></select></label>
+          <label class="row">Affichage <select id="themeSel"><option value="jour">Jour (beige)</option><option value="nuit">Nuit</option><option value="appareil">Comme l'appareil</option></select></label>
           <label class="row">Qualité du relief et de la 3D <select id="qualitySel"></select></label>
           <div class="fmts">Coordonnées affichées<div id="fmtList"></div></div>
+        </section>
+        <details class="fold"><summary>Lampadaires et Google 3D<i data-i="bas"></i></summary>
           <label class="fmtchk"><span>Afficher les lampadaires<small>OpenStreetMap et mâts repérés au LiDAR, couverture partielle.</small></span><input type="checkbox" id="lampsOn" /></label>
           <label class="row">Diamètre de recherche des lampadaires <span><input id="lampDia" type="number" min="100" max="1000" step="50" /> m</span></label>
           <label class="stackd">Jeton Cesium ion pour Google 3D (facultatif)
             <input id="googleKey" type="text" autocomplete="off" spellcheck="false" placeholder="eyJ…" />
             <small>Compte gratuit, sans carte bancaire. Le jeton reste sur cet appareil. Limite : 30 ouvertures par jour.</small>
           </label>
-        </section>
+        </details>
         <p class="small" id="appVersion"></p>
       </div>
       <div class="btns foot">
@@ -178,7 +179,7 @@
   </dialog>
 
   <dialog id="infilDlg">
-    <form method="dialog" id="infilForm">
+    <form method="dialog" id="infilForm" novalidate>
       <h2>Infiltration et visibilité</h2>
       <div class="body">
         <p class="small" id="infilCenter"></p>
@@ -192,9 +193,11 @@
             </select>
           </label>
           <label class="row">Hauteur de ses yeux au-dessus de son appui <span><input type="number" id="infEye" min="0" max="100" step="0.5" inputmode="decimal" /> m</span></label>
+          <details class="fold"><summary>Options avancées<i data-i="bas"></i></summary>
           <label class="fmtchk"><span>Le garder au sol<small>Même sous un arbre ou au pied d'un mur. Sinon il est posé sur le point haut du LiDAR (toit, muret).</small></span><input type="checkbox" id="infGround" /></label>
           <label class="row">Il peut se déplacer de <span><input type="number" id="infMove" min="0" max="30" step="1" inputmode="numeric" /> m</span></label>
           <label class="row">Ignorer les masques plus étroits que (arbre isolé, poteau) <span><input type="number" id="infThin" min="0" max="30" step="1" inputmode="numeric" /> m</span></label>
+          </details>
         </section>
         <section>
           <h3>Vol</h3>

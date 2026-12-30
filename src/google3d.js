@@ -10,7 +10,7 @@ import { TilesRenderer } from '3d-tiles-renderer';
 import { addLines, addLamps, attachMeasure, label } from './tools3d.js';
 import { CesiumIonAuthPlugin, GLTFExtensionsPlugin, TileCompressionPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
 
-const VCOL = { favorable: 0x2fbf6b, corde: 0xf0a32b, defavorable: 0xe5484d };
+const VCOL = { favorable: 0x62c07f, corde: 0xe9b04a, defavorable: 0xe0705c };
 
 export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'], testURL) {
   const { result: r, settings: s, grid: g } = d;
@@ -18,7 +18,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio)); renderer.setSize(W, H);
   el.appendChild(renderer.domElement);
-  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9cc3e6);
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0xd5dfd8);
   const camera = new THREE.PerspectiveCamera(50, W / H, 1, 20000);
   const dist = Math.max(150, r.R * 4);
   camera.position.set(dist * 0.45, dist * 0.75, dist * 0.6);
