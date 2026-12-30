@@ -468,6 +468,8 @@ function showSheet(d) {
   }
   const reach = `Couloirs analysés seulement jusqu'à ${Math.round(grid.half - s.diameter / 2)} m (diamètre étudié ${s.window3d} m)`;
   if (s.diameter / 2 + s.approachLength > grid.half && !r.warnings.includes(reach)) r.warnings.push(reach);
+  // zone refusée : l'étape suivante est de chercher mieux à côté
+  if (r.verdict === 'defavorable' && !(search && search.results.length)) html += `<button type="button" id="findNear" class="primary">${btn('dz', 'Trouver une DZ favorable autour')}</button>`;
   // déjà lisibles dans les chiffres clés : rappelés seulement dans les détails
   const known = (x) => x.startsWith('Ligne électrique à') || x.startsWith('Pas d\'axe dégagé');
   const list = (l) => (l.length ? `<ul class="notes">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
@@ -484,6 +486,7 @@ function showSheet(d) {
   html += `<p class="small">Profil ${esc(state.current)}, Ø ${s.diameter} m. Hauteur des câbles non connue.<br>Relief : ${esc(grid.source)}.${lf}${tt}</p></details>`;
   $('details').innerHTML = html;
   $('moreInfo').ontoggle = () => { moreOpen = $('moreInfo').open; };
+  if ($('findNear')) $('findNear').onclick = openSearchDlg;
   $('onGround').onclick = () => { if (r.roof) toggleRoof(false); };
   $('onRoof').onclick = () => { if (!r.roof) toggleRoof(true); };
   $('streetView').onclick = openStreetView; $('googleEarth').onclick = openEarth;
@@ -754,7 +757,8 @@ if (DEMO) { toast('Mode démo : données fictives'); setTimeout(() => goTo(45.9,
 /* ---------------- Mode 2 : proposer des DZ dans un rayon ---------------- */
 const searchLayer = L.layerGroup().addTo(map);
 let search = null, searchId = 0;
-$('searchBtn').onclick = () => {
+$('searchBtn').onclick = $('hintSearch').onclick = openSearchDlg;
+function openSearchDlg() {
   const s = currentSettings(state), sel = $('searchCenter'); sel.innerHTML = '';
   if (last) sel.add(new Option('Ma DZ' + (lastLabel ? ` (${lastLabel.slice(0, 36)})` : ' (point analysé)'), 'last'));
   sel.add(new Option('Centre de la carte (croix)', 'map'));
@@ -763,7 +767,7 @@ $('searchBtn').onclick = () => {
   const so = state.searchOpts || {}; $('allowRoads').checked = !!so.allowRoads; $('allowRails').checked = !!so.allowRails;
   $('searchProfile').textContent = `Profil ${state.current} : Ø ${s.diameter} m, dévers ≤ ${s.maxSlope}°` + (s.rope.enabled ? `, corde lisse ≤ ${s.rope.maxHover} m` : ', poser au sol uniquement') + (s.requireCorridor ? ', couloir d\'approche exigé' : '');
   openDlg('searchDlg');
-};
+}
 $('searchDlg').addEventListener('close', () => {
   if ($('searchDlg').returnValue !== 'ok') return;
   state.searchRadius = Math.min(3000, Math.max(100, Math.round(+$('searchRadius').value || 500))); state.searchCount = +$('searchCount').value;
