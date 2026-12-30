@@ -795,7 +795,7 @@ async function runSearch(lat, lon, radius, count) {
   const s = currentSettings(state), R = s.diameter / 2;
   const half = radius + R + 10, res = Math.max(2, Math.ceil(2 * half / 1000 * 2) / 2);
   $('hint').hidden = true; overlay.clearLayers(); searchLayer.clearLayers(); last = null; updateCoordBar();
-  L.circle([lat, lon], { radius, color: '#faf7f0', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
+  L.circle([lat, lon], { radius, color: '#efecd9', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
   L.circleMarker([lat, lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#2f6b82', fillOpacity: 1, interactive: false }).addTo(searchLayer);
   map.fitBounds(L.latLng(lat, lon).toBounds(radius * 2.2), freePadding());
   const t0 = performance.now();
@@ -851,7 +851,7 @@ async function runSearch(lat, lon, radius, count) {
 function drawSearch() {
   searchLayer.clearLayers(); if (!search) return;
   const { lat, lon, radius, results, settings: s } = search;
-  L.circle([lat, lon], { radius, color: '#faf7f0', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
+  L.circle([lat, lon], { radius, color: '#efecd9', weight: 2, dashArray: '8 6', fill: false, interactive: false }).addTo(searchLayer);
   L.circleMarker([lat, lon], { radius: 5, color: '#fff', weight: 2, fillColor: '#2f6b82', fillOpacity: 1, interactive: false }).addTo(searchLayer);
   for (const x of results) {
     const col = COLORS[x.r.verdict];
