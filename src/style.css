@@ -70,7 +70,11 @@ button.danger { background: none; color: var(--bad); }
 .rail button:focus-visible { outline-offset: -3px; }
 
 /* ---------- Barre principale ---------- */
-#dock { position: absolute; z-index: 1002; left: 0; right: 0; bottom: 0; height: calc(var(--dock) + var(--sb)); padding: 0 var(--sr) var(--sb) var(--sl); display: grid; grid-template-columns: repeat(4, 1fr); background: var(--paper); border-top: 1px solid var(--line); }
+#dock { position: absolute; z-index: 1002; left: 0; right: 0; bottom: 0; height: calc(var(--dock) + var(--sb)); padding: 0 var(--sr) var(--sb) var(--sl); display: grid; grid-template-columns: 1.45fr 1fr 1fr 1fr; background: var(--paper); border-top: 1px solid var(--line); }
+#dock #searchBtn { margin: 6px 4px 6px 8px; min-height: 0; border-radius: 12px; background: var(--pri); color: var(--pri-ink); font-weight: 600; }
+#dock #searchBtn .ic { color: inherit; }
+#findNear { width: 100%; margin-top: 12px; }
+#hint p { margin: 0 0 10px; } #hint button { width: 100%; }
 #dock .ic { color: var(--pri); } #dock .on .ic { color: inherit; }
 #dock button { flex-direction: column; gap: 3px; padding: 4px 2px; background: none; border-radius: 0; font-size: 12px; line-height: 1.2; }
 #dock button:focus-visible { outline-offset: -3px; }

@@ -39,7 +39,7 @@
   </div>
 
   <div id="pickBar" hidden><span id="pickTxt"></span><button type="button" id="pickCancel">Annuler</button></div>
-  <div id="hint">Touchez la carte là où vous voulez poser, ou cherchez une adresse.</div>
+  <div id="hint"><p>Touchez la carte là où vous voulez poser, ou cherchez une adresse.</p><button type="button" id="hintSearch" class="primary"><i data-i="dz"></i><span>Trouver des DZ favorables ici</span></button></div>
 
   <section id="sheet" aria-live="polite" hidden>
     <div id="sheetHead">
@@ -58,7 +58,7 @@
   </section>
 
   <nav id="dock">
-    <button id="searchBtn"><i data-i="dz"></i><span>DZ autour</span></button>
+    <button id="searchBtn"><i data-i="dz"></i><span>Trouver une DZ</span></button>
     <button id="visBtn"><i data-i="oeil"></i><span>Visibilité</span></button>
     <button id="openSaved"><i data-i="dossier"></i><span>Mes DZ</span></button>
     <button id="openSettings"><i data-i="reglages"></i><span>Réglages</span></button>
@@ -161,7 +161,7 @@
 
   <dialog id="searchDlg">
     <form method="dialog" id="searchForm">
-      <h2>Chercher des DZ autour</h2>
+      <h2>Trouver des DZ favorables</h2>
       <div class="body">
         <p class="small" id="searchProfile"></p>
         <label class="row">Autour de <select id="searchCenter"></select></label>
