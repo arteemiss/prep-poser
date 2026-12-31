@@ -142,7 +142,7 @@ export function addLamps(target, lamps, half, ground, pickables) {
  * + bouton « Mesurer » (1er point = départ, les suivants mesurés depuis le précédent).
  * pick(ray) renvoie l'intersection la plus proche ; ground(x, y) l'altitude du sol dans le repère de la vue.
  */
-export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick, formats, showDz = true, stackTop = null, surface = null, half = 3000, invalidate = () => {} }) {
+export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick, formats, showDz = true, stackTop = null, surface = null, rawTop = null, half = 3000, invalidate = () => {} }) {
   const [cx, cy] = toL93(d.lat, d.lon);
   const coordsAt = (x, y) => { const [la, lo] = fromL93(cx + x, cy + y); return fmtCoords(la, lo, formats); };
   const stack = document.createElement('div'); stack.className = 'v3d-stack'; if (stackTop) stack.style.top = stackTop; el.appendChild(stack);
@@ -225,7 +225,10 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
       return;
     }
     const p = hit.point.clone(), x = p.x, y = -p.z;
-    const horiz = Math.hypot(x, y), fromEdge = horiz - R, aboveGround = p.y - ground(x, y);
+    const horiz = Math.hypot(x, y), fromEdge = horiz - R;
+    // surface adoucie au dessin (3D nette) : la hauteur annoncée ne descend jamais sous la mesure LiDAR
+    const onSurface = !hit.object?.userData?.line && !hit.object?.userData?.lamps, drawn = p.y - ground(x, y);
+    const aboveGround = rawTop && onSurface && drawn > 1 ? Math.max(drawn, rawTop(x, y) - ground(x, y)) : drawn;
     if (!measuring) measures.children.slice().forEach((o) => { measures.remove(o); disposeObj(o); });
     const dot = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 8), new THREE.MeshBasicMaterial({ color: measuring && !lastPt ? 0x3fd07a : 0xffffff, depthTest: false }));
     dot.position.copy(p); dot.renderOrder = 10; measures.add(dot);
