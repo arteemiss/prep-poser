@@ -19,7 +19,7 @@ puis vérifie finement les meilleures comme en mode 1. Poser au sol, et corde li
 Réglages par profil d'aéronef (défaut Super Puma : Ø 50 m, dévers 10°), option corde lisse (stationnaire 0-15 m).
 Pour limiter le poids : relief/3D sur un diamètre de 300 m, lignes sur 1 km (réglables).
 
-> Outil d'aide à la préparation. Données publiques incomplètes (hauteur des câbles inconnue, régies locales absentes,
+> Outil d'aide à la préparation. Données publiques incomplètes (hauteur des câbles connue seulement aux pylônes haute tension, régies locales absentes,
 > zones sensibles masquées par l'IGN). La reconnaissance visuelle reste obligatoire.
 
 Essai sans réseau : ajouter `?demo` à l'adresse de l'app (données fictives).

@@ -74,7 +74,7 @@ export function createGoogleView(el, attrEl, d, apiKey, onError, formats = ['dm'
   };
   const linesGroup = new THREE.Group(); scene.add(linesGroup);
   const linePicks = [];
-  if (g.half && d.lines) { const o = off; off = 0; addLines(linesGroup, d, g.half, ground, linePicks); if (d.lamps) addLamps(linesGroup, d.lamps.list, g.half, ground, linePicks); off = o; }
+  if (g.half && d.lines) { const o = off; off = 0; addLines(linesGroup, d, g.half, ground, linePicks, zc); if (d.lamps) addLamps(linesGroup, d.lamps.list, g.half, ground, linePicks); off = o; }
   const tools = attachMeasure({ invalidate: () => loop?.invalidate(), el, renderer, camera, scene, d, R: r.R, ground, formats, half: g.half || 3000, showDz: false, stackTop: 'calc(136px + env(safe-area-inset-top))',
     pick: (rc) => rc.intersectObjects([tiles.group, linesGroup], true)[0] });
   const ray = new THREE.Raycaster(); let placed = false, lastTry = 0, t0 = -1;

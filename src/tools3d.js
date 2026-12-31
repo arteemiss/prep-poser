@@ -4,6 +4,7 @@ import { toL93, fromL93, fmtCoords } from './geo.js';
 
 import { pinHooks } from './pinhooks.js';
 import { btn } from './icons.js';
+import { lineRuns } from './lineheight.js';
 
 function pinMesh(pin, x, y, z) {
   const g = new THREE.Group(); const col = new THREE.Color(pin.color || '#ff8c1a');
@@ -18,7 +19,6 @@ function pinMesh(pin, x, y, z) {
   return g;
 }
 
-const LINE_H = { BT: 8, HTA: 12, HTB: 30, '?': 10 };
 const LINE_C = { HTB: 0xd61f69, HTA: 0xff7a00, BT: 0xffd400, '?': 0xffd400 };
 
 /**
@@ -82,44 +82,30 @@ export function label(text, position, color) {
 }
 
 /**
- * Lignes électriques (hauteur supposée : non fournie par les données), avec trace au sol et poteaux.
- * ground(x, y) = altitude du sol dans le repère de la vue. Renvoie le nombre de tronçons dessinés.
+ * Lignes électriques, avec trace au sol et supports : altitude IGN quand elle existe (haute tension), sinon hauteur supposée.
+ * ground(x, y) = altitude du sol dans le repère de la vue ; zc = altitude (m) du zéro de la vue.
+ * Renvoie { n : tronçons dessinés, real : dont à l'altitude IGN }.
  */
-export function addLines(target, d, half, ground, pickables, scale = 1) {
-  let n3d = 0;
-  const traces = new Map(), poles = new Map(); // regroupés par couleur / par hauteur : un seul dessin chacun
+export function addLines(target, d, half, ground, pickables, zc, scale = 1) {
+  let n3d = 0, nReal = 0;
+  const traces = new Map(), poles = []; // regroupés par couleur : un seul dessin chacun
   const into = (map, key) => { if (!map.has(key)) map.set(key, []); return map.get(key); };
   const inside = (x, y) => Math.abs(x) < half && Math.abs(y) < half;
   for (const l of d.lines || []) {
-    const runs = []; let cur = [];
-    const push = (x, y) => { if (inside(x, y)) cur.push([x, y]); else if (cur.length) { runs.push(cur); cur = []; } };
-    for (let k = 0; k < l.pts.length; k++) {
-      const [x1, y1] = l.pts[k];
-      if (k > 0) { // densifie pour suivre le relief
-        const [x0, y0] = l.pts[k - 1], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 4);
-        for (let q = 1; q < n; q++) push(x0 + (x1 - x0) * q / n, y0 + (y1 - y0) * q / n);
-      }
-      push(x1, y1);
-    }
-    if (cur.length) runs.push(cur);
-    const hh = LINE_H[l.kind] || 10, color = LINE_C[l.kind] || 0xffd400;
-    for (const run of runs) {
-      if (run.length < 2) continue;
-      n3d++;
-      const air = run.map(([x, y]) => new THREE.Vector3(x, ground(x, y) + hh, -y));
+    const color = LINE_C[l.kind] || 0xffd400;
+    for (const run of lineRuns(l, inside, (x, y) => ground(x, y) + zc)) {
+      n3d++; if (run.real) nReal++;
+      const air = run.pts.map(([x, y, h]) => new THREE.Vector3(x, ground(x, y) + h, -y));
       const curve = new THREE.CatmullRomCurve3(air, false, 'centripetal');
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, run.length * 2), (l.kind === 'HTB' ? 0.5 : 0.3) * scale, 6), new THREE.MeshBasicMaterial({ color }));
-      tube.userData.line = l; target.add(tube); pickables.push(tube);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, air.length * 2), (l.kind === 'HTB' ? 0.5 : 0.3) * scale, 6), new THREE.MeshBasicMaterial({ color }));
+      tube.userData.line = l; tube.userData.real = run.real; target.add(tube); pickables.push(tube);
       const tr = into(traces, color); let dist = 0;
-      for (let q = 0; q < run.length; q++) {
-        const [x, y] = run[q], p = new THREE.Vector3(x, ground(x, y) + 0.5, -y);
+      run.pts.forEach(([x, y], q) => {
+        const p = new THREE.Vector3(x, ground(x, y) + 0.5, -y);
         if (q) { const a = tr.last, d1 = dist + a.distanceTo(p); tr.push({ p: a, d: dist }, { p, d: d1 }); dist = d1; }
         tr.last = p;
-      }
-    }
-    for (const [x, y] of l.pts) { // poteaux / pylônes schématiques
-      if (!inside(x, y)) continue;
-      into(poles, hh).push([x, ground(x, y) + hh / 2, -y, 1]);
+      });
+      for (const [x, y, h] of run.supports) poles.push([x, ground(x, y) + h / 2, -y, h]); // poteaux / pylônes schématiques
     }
   }
   for (const [color, tr] of traces) { // traces au sol en pointillé
@@ -127,9 +113,13 @@ export function addLines(target, d, half, ground, pickables, scale = 1) {
     geo.setAttribute('lineDistance', new THREE.Float32BufferAttribute(tr.map((v) => v.d), 1));
     target.add(new THREE.LineSegments(geo, new THREE.LineDashedMaterial({ color, dashSize: 3, gapSize: 2 })));
   }
-  for (const [hh, items] of poles) target.add(repeated(new THREE.CylinderGeometry(0.2 * scale, 0.3 * scale, hh, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }), items));
-  return n3d;
+  if (poles.length) target.add(repeated(new THREE.CylinderGeometry(0.2 * scale, 0.3 * scale, 1, 6), new THREE.MeshLambertMaterial({ color: 0x444444 }), poles));
+  return { n: n3d, real: nReal };
 }
+
+/** Légende des lignes : dit d'où vient la hauteur. */
+export const linesLegend = (r) => '<div><i style="background:#ffd400"></i>Ligne BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB'
+  + (r.real ? '</div><div class="small">Hauteur ' + (r.real < r.n ? 'HTB : ' : ': ') + 'IGN aux pylônes, le câble pend plus bas entre deux' + (r.real < r.n ? '. Autres : supposée' : '') + '</div>' : ' (hauteur supposée)</div>');
 
 /** Lampadaires : mât gris + tête jaune, à leur hauteur (connue ou 8 m supposés). */
 export function addLamps(target, lamps, half, ground, pickables) {
@@ -243,7 +233,7 @@ export function attachMeasure({ el, renderer, camera, scene, d, R, ground, pick,
     const az = (a) => String(Math.round((a + 360) % 360)).padStart(3, '0');
     let html = `<span class="small">${coordsAt(x, y).join(' · ')}</span><br>Hauteur au-dessus du sol : <b>${aboveGround.toFixed(1)} m</b> · DZ : ${Math.round(horiz)} m (${fromEdge > 0 ? Math.round(fromEdge) + ' m du bord' : 'dans la zone'}), az. ${az(Math.atan2(x, y) * 180 / Math.PI)}°`;
     const ln = hit.object?.userData?.line;
-    if (ln) html += `<br>Ligne ${ln.kind} (${ln.src}), hauteur supposée`;
+    if (ln) html += `<br>Ligne ${ln.kind} (${ln.src}), ${hit.object.userData.real ? 'altitude IGN aux pylônes : le câble pend plus bas entre deux' : 'hauteur supposée'}`;
     const lp = hit.object?.userData?.lamps?.[hit.instanceId];
     if (lp) html += `<br>${lp.lidar ? 'Mât repéré au LiDAR (lampadaire/poteau ?)' : 'Lampadaire (OSM)'}, hauteur ${lp.known ? lp.h + ' m' : '≈ 8 m supposée'}`;
     if (measuring) {

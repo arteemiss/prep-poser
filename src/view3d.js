@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { orthoUrl } from './data.js';
 import { cellXY } from './analysis.js';
-import { addLines, addLamps, attachMeasure, disposeScene, label, renderLoop } from './tools3d.js';
+import { addLines, addLamps, attachMeasure, disposeScene, label, linesLegend, renderLoop } from './tools3d.js';
 
 const VCOL = { favorable: 0x62c07f, corde: 0xe9b04a, defavorable: 0xe0705c };
 
@@ -106,8 +106,8 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     }
   }
 
-  // --- lignes électriques (hauteur supposée) ---
-  const lines3d = addLines(scene, d, g.half, ground, pickables);
+  // --- lignes électriques ---
+  const lines3d = addLines(scene, d, g.half, ground, pickables, zc);
   const lamps3d = d.lamps ? addLamps(scene, d.lamps.list, g.half, ground, pickables) : 0;
 
   // --- vent : flèche au-dessus de la zone ---
@@ -130,7 +130,7 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   legend.innerHTML = `<div class="small">Relief : ${g.source} · maille ${g.res * step} m</div>` + `<div><i style="background:#${VCOL[r.verdict].toString(16).padStart(6, '0')}"></i>Gabarit Ø ${s.diameter} m × ${s.gabaritHeight} m${hover ? ` à ${hover} m (corde lisse)` : ''}</div>`
     + (r.bestAxis ? '<div><i style="background:#5ad0ff"></i>Couloirs de l\'axe conseillé</div>' : '')
     + '<div><i style="background:#e5484d"></i>Obstacle dans la zone</div>'
-    + (lines3d ? '<div><i style="background:#ffd400"></i>Ligne BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>'
+    + (lines3d.n ? linesLegend(lines3d)
       : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
     + (lamps3d ? `<div><i style="background:#ffe14d"></i>Lampadaires / mâts (${lamps3d})</div>` : '')
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
