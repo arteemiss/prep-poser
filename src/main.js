@@ -7,7 +7,7 @@ import { analyse } from './analysis.js';
 import { saveDZ, listDZ, getDZ, deleteDZ } from './store.js';
 import { decodeRoof, findPoles } from './roof.js';
 import { pinHooks } from './pinhooks.js';
-import { reliefWarning, reliefWarningHtml } from './relief.js';
+import { linesWarning, reliefWarning, reliefWarningHtml } from './relief.js';
 import { icon, btn, hydrateIcons } from './icons.js';
 import { roseSvg } from './rose.js';
 import { FIELDS, QUALITY, DEFAULT_PROFILES, loadState, saveState, currentSettings } from './settings.js';
@@ -378,12 +378,12 @@ function draw(d) {
 }
 
 /* ---------------- Avertissement LiDAR HD manquant ---------------- */
-/** Bandeau en tête de la fiche, visible même repliée (masqué si w est null). */
-function showReliefWarn(w) { $('reliefWarn').hidden = !w; $('reliefWarn').innerHTML = w ? icon('alerte') + reliefWarningHtml(w) : ''; }
+/** Bandeau en tête de la fiche, visible même repliée (masqué si aucun avertissement). */
+function showReliefWarn(...ws) { ws = ws.filter(Boolean); $('reliefWarn').hidden = !ws.length; $('reliefWarn').innerHTML = ws.length ? icon('alerte') + `<div>${ws.map(reliefWarningHtml).join('')}</div>` : ''; }
 /** Même bandeau en haut de la vue 3D. */
-function addReliefWarn3d(grid) {
-  const w = reliefWarning(grid), stack = $('v3dCanvas').querySelector('.v3d-stack'); if (!w || !stack) return;
-  const el = document.createElement('div'); el.className = 'relief-warn'; el.innerHTML = icon('alerte') + reliefWarningHtml(w); stack.prepend(el);
+function addReliefWarn3d(grid, li) {
+  const ws = [reliefWarning(grid), linesWarning(li)].filter(Boolean), stack = $('v3dCanvas').querySelector('.v3d-stack'); if (!ws.length || !stack) return;
+  const el = document.createElement('div'); el.className = 'relief-warn'; el.innerHTML = icon('alerte') + `<div>${ws.map(reliefWarningHtml).join('')}</div>`; stack.prepend(el);
 }
 
 /* ---------------- Fiche de résultat ---------------- */
@@ -428,7 +428,7 @@ let moreOpen = false; // « Plus de détails » reste ouvert d'une analyse à l'
 function showSheet(d) {
   const { result: r, settings: s, grid, wind, linesInfo } = d;
   openSheet(); $('details').hidden = false;
-  const rw = reliefWarning(grid); showReliefWarn(rw);
+  const rw = reliefWarning(grid); showReliefWarn(rw, linesWarning(linesInfo));
   setVerdict(r.verdict, LABELS[r.verdict] + (r.roof ? ' (toit)' : ''), verdictSub(r, linesInfo, rw));
   $('open3d').disabled = false;
   const cls = (ok) => (ok ? 'ok' : 'bad');
@@ -438,7 +438,7 @@ function showSheet(d) {
   const figs = [
     ['pente', 'Dévers', `<span class="${cls(r.slope <= s.maxSlope)}">${fr(r.slope)}°</span><small>max ${String(s.maxSlope).replace('.', ',')}°${r.slope > 1 ? `, vers ${azName(r.plane.downAz)}` : ''}</small>`],
     ['obst', 'Obstacles', r.obstacleInZone ? `<span class="bad">${fr(r.obstacleMax)} m</span><small>sur ${Math.round(r.obstacleArea)} m²</small>` : rw ? '<span class="warn">à vérifier</span>' : '<span class="ok">aucun</span>'],
-    ['ligne', 'Ligne', Number.isFinite(r.nearestLine) ? `<span class="${r.lineInZone ? 'bad' : r.lineNear.length ? 'warn' : 'ok'}">${fmtDist(r.nearestLine).replace('.', ',')}</span>`
+    ['ligne', 'Ligne', Number.isFinite(r.nearestLine) ? `<span class="${r.lineInZone ? 'bad' : r.lineNear.length ? 'warn' : srcKo ? 'warn' : 'ok'}">${fmtDist(r.nearestLine).replace('.', ',')}</span>${srcKo ? '<small>à vérifier</small>' : ''}`
       : linesInfo.pending ? '<span class="small">chargement</span>' : srcKo ? '<span class="warn">à vérifier</span><small>source injoignable</small>' : '<span class="ok">aucune</span>'],
     ['axe', 'Axe', r.bestAxis ? `${deg3(r.bestAxis.heading)}${r.bestAxis.both ? '' : '<small class="warn">un seul côté</small>'}` : '<span class="bad">aucun</span>'],
     ['vent', 'Vent', wind ? `${deg3(wind.fromDeg)} / ${Math.round(wind.speedKt)} kt` : linesInfo.pending ? '<span class="small">chargement</span>' : '<span class="warn">indisponible</span>'],
@@ -621,8 +621,8 @@ $('open3d').onclick = async () => {
     }
     sessionStorage.removeItem('pp-reloaded');
     try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
-    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats, state.sharp3d !== false);
-    addReliefWarn3d(last.grid);
+    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats, !!state.view3dNette);
+    addReliefWarn3d(last.grid, last.linesInfo);
   } catch (e) { toast('3D impossible : ' + e.message); show3d(false); }
   busy(false);
 };
@@ -637,7 +637,7 @@ function fillSettings() {
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><span>${f.label}</span><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/></label>`).join('');
   $('corrOn').checked = !!s.requireCorridor; $('themeSel').value = ['nuit', 'appareil'].includes(state.theme) ? state.theme : 'jour';
-  $('sharpOn').checked = state.sharp3d !== false; $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
+  $('sharpOn').checked = !!state.view3dNette; $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
   $('googleKey').value = state.googleKey || '';
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
   $('delProfile').disabled = Object.keys(state.profiles).length < 2;
@@ -670,7 +670,7 @@ $('delProfile').onclick = () => {
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
-  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; state.sharp3d = $('sharpOn').checked; state.theme = $('themeSel').value; applyTheme();
+  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; state.view3dNette = $('sharpOn').checked; delete state.sharp3d; state.theme = $('themeSel').value; applyTheme();
   state.lamps = { on: $('lampsOn').checked, diameter: Math.min(1000, Math.max(100, +$('lampDia').value || 300)) };
   state.googleKey = $('googleKey').value.trim();
   const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];
@@ -866,7 +866,7 @@ function showSearchList() {
   if (!search) return;
   ++runId; overlay.clearLayers(); last = null; updateCoordBar(); drawSearch();
   const { results, radius, stats, settings: s } = search;
-  showReliefWarn(reliefWarning(search.grid) || (results.find((x) => x.rw) || {}).rw);
+  showReliefWarn(reliefWarning(search.grid) || (results.find((x) => x.rw) || {}).rw, linesWarning(search.linesInfo));
   openSheet(); $('details').hidden = false; $('sheet').classList.remove('collapsed');
   setVerdict('list', results.length ? `${results.length} DZ proposée${results.length > 1 ? 's' : ''}` : 'Aucune DZ trouvée', `Dans un rayon de ${fmtDist(radius).replace('.', ',')}, profil ${state.current}`);
   $('sheetBtns').hidden = true;
@@ -988,16 +988,16 @@ async function runInfil(lat, lon, p, want) {
   const [ox, oy] = toLocal(lat, lon, infObsLL);
   if (Math.abs(ox) > half - res || Math.abs(oy) > half - res) return toast('Observateur hors de la zone d\'étude : augmentez le rayon ou rapprochez-le.');
   try {
-    let grid, lines;
+    let grid, lines, linesInfo = null;
     const reuse = infil && infil.lat === lat && infil.lon === lon && infil.half === half && infil.grid.res === res;
-    if (reuse) ({ grid, lines } = infil);
+    if (reuse) ({ grid, lines, linesInfo } = infil);
     else {
       busy(`Relief sur ${fmtDist(2 * half)} (maille ${res} m)…`);
       if (DEMO) { const demo = await import('./demo.js'); const d = demo.demoData(half, res); grid = d.grid; lines = d.linesInfo.lines; }
       else {
-        const pLines = loadLines(lat, lon, half).catch(() => ({ lines: [] }));
+        const pLines = loadLines(lat, lon, half).catch(() => ({ lines: [], failed: 3, total: 3 }));
         grid = await loadGrid(lat, lon, half, res);
-        busy('Lignes électriques…'); lines = (await pLines).lines;
+        busy('Lignes électriques…'); linesInfo = await pLines; lines = linesInfo.lines;
       }
     }
     if (id !== infId) return;
@@ -1008,7 +1008,7 @@ async function runInfil(lat, lon, p, want) {
     const support = await obsSupport(infObsLL, p.onGround);
     const vis = computeVis(mod, grid, ox, oy, p, support);
     if (!vis) { busy(false); return toast('Observateur hors du relief disponible.'); }
-    infil = { lat, lon, radius: p.radius, half, grid, lines, vis, obs: [ox, oy], p, H: p.H, routes: null, layerOn: want === 'layer' || !!(infil && infil.layerOn), want, sel: null, mod };
+    infil = { lat, lon, radius: p.radius, half, grid, lines, linesInfo, vis, obs: [ox, oy], p, H: p.H, routes: null, layerOn: want === 'layer' || !!(infil && infil.layerOn), want, sel: null, mod };
     if (want === 'route') { busy('Recherche des cheminements masqués…'); await new Promise((r) => setTimeout(r, 30)); computeRoutes(); }
     busy(false);
     drawInfil(); showInfilPanel();
@@ -1109,7 +1109,7 @@ function showInfilPanel() {
   let seen = 0, tot = 0;
   for (let k = 0; k < g.n * g.n; k++) { const x = -g.half + ((k % g.n) + 0.5) * g.res, y = g.half - (Math.floor(k / g.n) + 0.5) * g.res; if (x * x + y * y > R2) continue; tot++; if (f.vis.hideF[k] < f.H) seen++; }
   openSheet(); $('details').hidden = false; $('sheet').classList.remove('collapsed'); $('sheetBtns').hidden = true;
-  showReliefWarn(reliefWarning(g));
+  showReliefWarn(reliefWarning(g), linesWarning(f.linesInfo));
   const od = Math.hypot(...f.obs);
   const sup = f.vis.support, perch = sup && sup.above > 0.5 ? ` perché à ${sup.above.toFixed(1)} m` : '';
   setVerdict('infil', f.routes ? 'Infiltration' : 'Visibilité', `Observateur${perch} ${od < 5 ? 'sur la DZ' : `à ${fmtDist(od)} au ${fmtAz(Math.atan2(f.obs[0], f.obs[1]) * 180 / Math.PI)}°`}, vol à ${f.H} m`);
@@ -1164,7 +1164,7 @@ async function openInfil3d() {
     const mod = await import('./infil3d.js');
     try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
     view3d = mod.createInfilView($('v3dCanvas'), $('v3dLegend'), f, DEMO, state.coordFormats, last ? last.settings.diameter / 2 : 25);
-    addReliefWarn3d(f.grid);
+    addReliefWarn3d(f.grid, f.linesInfo);
   } catch (e) { toast('3D impossible : ' + e.message); show3d(false); }
   busy(false);
 }

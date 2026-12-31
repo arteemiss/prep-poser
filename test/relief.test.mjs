@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { obstacleQuality, reliefWarning } from '../src/relief.js';
+import { linesWarning, obstacleQuality, reliefWarning } from '../src/relief.js';
 
 const full = new Float32Array(100), holes = new Float32Array(100); holes.fill(NaN, 0, 20);
 const warn = (...a) => reliefWarning({ mnh: a[1], source: '', obst: obstacleQuality(...a) });
@@ -17,4 +17,11 @@ assert.equal(reliefWarning({ mnh: full, source: 'RGE ALTI (sursol grossier)' }).
 assert.equal(reliefWarning({ mnh: null, source: 'RGE ALTI' }).kind, 'none');
 assert.equal(reliefWarning({ mnh: full, source: 'LiDAR HD' }), null);
 assert.equal(reliefWarning({ mnh: full, source: 'LiDAR HD (maille grossière)' }), null);
+// lignes : jamais de silence quand une source n'a pas répondu
+const st = (...ok) => ['Enedis BT', 'Enedis HTA', 'IGN'].map((name, k) => ({ name, ok: ok[k] }));
+assert.equal(linesWarning(null), null); assert.equal(linesWarning({ pending: true, failed: 1 }), null);
+assert.equal(linesWarning({ failed: 0, status: st(true, true, true) }), null);
+assert.match(linesWarning({ failed: 2, status: st(false, false, true) }).title, /^Lignes Enedis non/);
+assert.match(linesWarning({ failed: 1, status: st(false, true, true) }).title, /^Lignes Enedis BT non/);
+assert.match(linesWarning({ failed: 3 }).title, /^Lignes électriques non/);
 console.log('relief : OK');

@@ -36,3 +36,15 @@ export function reliefWarning(grid) {
 
 /** Bandeau d'avertissement (texte fixe, sans donnée extérieure). */
 export const reliefWarningHtml = (w) => `<div><b>${w.title}</b><span>${w.text}</span></div>`;
+
+/** Lignes électriques non chargées (service injoignable), ou null. li : résultat de loadLines. « Aucune ligne » serait alors faux. */
+export function linesWarning(li) {
+  if (!li || li.pending || !li.failed) return null;
+  const ko = (li.status || []).filter((x) => !x.ok).map((x) => x.name), all = !ko.length || ko.length === li.status.length;
+  const enedis = !all && ko.every((x) => x.startsWith('Enedis'));
+  return {
+    kind: 'lines',
+    title: all ? 'Lignes électriques non chargées' : enedis ? `Lignes ${ko.length > 1 ? 'Enedis' : ko[0]} non chargées` : `Lignes non chargées : ${ko.join(', ')}`,
+    text: (enedis ? `Le service Enedis ne répond pas : ${ko.length > 1 ? 'les lignes basse et moyenne tension manquent' : 'une partie des lignes manque'} sur la carte, en 3D et dans le verdict.` : 'Le service ne répond pas : des lignes manquent sur la carte, en 3D et dans le verdict.') + ' Relancez l\'analyse plus tard.',
+  };
+}
