@@ -8,7 +8,7 @@ on touche la carte ou on prend sa position GPS. L'app répond **FAVORABLE**, **C
 - le dévers de la zone (plan moyen du sol, LiDAR HD IGN, à défaut RGE ALTI) ;
 - les obstacles dans la zone (bâti, arbres, murets : modèle de hauteur LiDAR HD) ;
 - les couloirs d'approche/départ dégagés dans 16 directions et l'axe conseillé face au vent ;
-- les lignes électriques aériennes connues (Enedis BT/HTA, RTE, OpenStreetMap) ;
+- les lignes électriques aériennes connues (BT et HTA : Agence ORE, Enedis et régies locales, secours Enedis ; HTB : IGN) ;
 - le vent 0-100 m (Open-Meteo, modèle Météo-France), flèche sur la carte et en 3D ;
 - une vue 3D (chargée seulement à la demande) avec le gabarit machine.
 
@@ -19,7 +19,7 @@ puis vérifie finement les meilleures comme en mode 1. Poser au sol, et corde li
 Réglages par profil d'aéronef (défaut Super Puma : Ø 50 m, dévers 10°), option corde lisse (stationnaire 0-15 m).
 Pour limiter le poids : relief/3D sur un diamètre de 300 m, lignes sur 1 km (réglables).
 
-> Outil d'aide à la préparation. Données publiques incomplètes (hauteur des câbles connue seulement aux pylônes haute tension, régies locales absentes,
+> Outil d'aide à la préparation. Données publiques incomplètes (hauteur des câbles connue seulement aux pylônes haute tension, 
 > zones sensibles masquées par l'IGN). La reconnaissance visuelle reste obligatoire.
 
 Essai sans réseau : ajouter `?demo` à l'adresse de l'app (données fictives).

@@ -40,15 +40,16 @@ export function lineRuns(l, inside, groundAlt) {
 }
 
 /**
- * Retire les doublons entre sources, par priorité : Enedis/RTE, puis IGN, puis OSM (une ligne à moins de 8 m d'une source prioritaire).
- * Jamais entre lignes d'une même source (deux tronçons se touchent au même pylône), ni pour la haute tension IGN (Enedis n'en a pas).
+ * Retire les doublons entre sources, par priorité : distributeurs (Enedis, régies), puis IGN, puis OSM (une ligne à moins de 8 m d'une source prioritaire).
+ * Jamais entre lignes d'une même source (deux tronçons se touchent au même pylône), ni pour la haute tension IGN (les distributeurs n'en ont pas).
  */
 export function mergeLines(lines) {
   const near = (a, b) => a.pts.some(([x, y]) => b.pts.some(([u, v]) => Math.hypot(x - u, y - v) < 8));
   let merged = [];
-  for (const src of [['Enedis', 'RTE'], ['IGN'], ['OSM']]) {
+  const rank = (l) => (l.src === 'OSM' ? 2 : l.src === 'IGN' ? 1 : 0);
+  for (const p of [0, 1, 2]) {
     const before = merged;
-    merged = before.concat(lines.filter((l) => src.includes(l.src) && ((l.src === 'IGN' && l.kind === 'HTB') || !before.some((o) => near(l, o)))));
+    merged = before.concat(lines.filter((l) => rank(l) === p && (p === 0 || (l.src === 'IGN' && l.kind === 'HTB') || !before.some((o) => near(l, o)))));
   }
   return merged;
 }

@@ -18,10 +18,10 @@ assert.equal(reliefWarning({ mnh: null, source: 'RGE ALTI' }).kind, 'none');
 assert.equal(reliefWarning({ mnh: full, source: 'LiDAR HD' }), null);
 assert.equal(reliefWarning({ mnh: full, source: 'LiDAR HD (maille grossière)' }), null);
 // lignes : jamais de silence quand une source n'a pas répondu
-const st = (...ok) => ['Enedis BT', 'Enedis HTA', 'IGN'].map((name, k) => ({ name, ok: ok[k] }));
+const st = (...ok) => ['BT', 'HTA', 'HTB IGN'].map((name, k) => ({ name, ok: ok[k] }));
 assert.equal(linesWarning(null), null); assert.equal(linesWarning({ pending: true, failed: 1 }), null);
 assert.equal(linesWarning({ failed: 0, status: st(true, true, true) }), null);
-assert.match(linesWarning({ failed: 2, status: st(false, false, true) }).title, /^Lignes Enedis non/);
-assert.match(linesWarning({ failed: 1, status: st(false, true, true) }).title, /^Lignes Enedis BT non/);
-assert.match(linesWarning({ failed: 3 }).title, /^Lignes électriques non/);
+assert.match(linesWarning({ failed: 2, status: st(false, false, true) }).text, /les lignes basse tension \(BT\) et moyenne tension \(HTA\) manquent/);
+assert.match(linesWarning({ failed: 1, status: st(false, true, true) }).text, /les lignes basse tension \(BT\) manquent/);
+assert.match(linesWarning({ failed: 3 }).text, /toutes les lignes manquent/);
 console.log('relief : OK');

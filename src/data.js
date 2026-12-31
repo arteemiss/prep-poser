@@ -109,13 +109,26 @@ async function ods(base, dataset, lat, lon, radius, kind, src) {
   const loc = localizer(lat, lon);
   return (j.results || []).flatMap((rec) => geomToLines(rec.geo_shape && (rec.geo_shape.geometry || rec.geo_shape), loc).map((pts) => ({ pts, kind, src })));
 }
-/** Enedis a quitté Opendatasoft (data.enedis.fr redirige) pour Data Fair (opendata.enedis.fr). */
-async function enedis(dataset, lat, lon, radius, kind) {
-  const dLat = radius / 111320, dLon = radius / (111320 * Math.cos(lat * Math.PI / 180));
+/**
+ * Lignes aériennes basse (BT) et moyenne tension (HTA), mêmes données chez deux fournisseurs (service Data Fair) :
+ * Agence ORE d'abord (Enedis et régies locales), Enedis seul en secours. Une réponse tronquée compte comme un échec.
+ */
+const DISTRIB = {
+  BT: [['opendata.agenceore.fr', 'reseau-aerien-basse-tension-bt', 'nom_grd'], ['opendata.enedis.fr', 'reseau-bt']],
+  HTA: [['opendata.agenceore.fr', 'reseau-aerien-moyenne-tension-hta', 'nom_grd'], ['opendata.enedis.fr', 'reseau-hta']],
+};
+async function distrib(kind, lat, lon, radius) {
+  const dLat = radius / 111320, dLon = radius / (111320 * Math.cos(lat * Math.PI / 180)), loc = localizer(lat, lon);
   const bbox = [lon - dLon, lat - dLat, lon + dLon, lat + dLat].map((v) => v.toFixed(5)).join(',');
-  const url = `https://opendata.enedis.fr/data-fair/api/v1/datasets/${dataset}/lines?bbox=${bbox}&size=2000&format=geojson&select=_id`;
-  const j = await (await fetchT(url, 15000)).json(); const loc = localizer(lat, lon);
-  return (j.features || []).flatMap((f) => geomToLines(f.geometry, loc).map((pts) => ({ pts, kind, src: 'Enedis' })));
+  let err;
+  for (const [host, set, owner] of DISTRIB[kind]) {
+    try {
+      const j = await (await fetchT(`https://${host}/data-fair/api/v1/datasets/${set}/lines?bbox=${bbox}&size=10000&format=geojson&select=_id${owner ? ',' + owner : ''}`, 12000)).json();
+      if (!Array.isArray(j.features) || j.total > j.features.length) throw new Error('réponse incomplète');
+      return j.features.flatMap((f) => geomToLines(f.geometry, loc).map((pts) => ({ pts, kind, src: String((owner && f.properties?.[owner]) || 'Enedis').replace(/[<>&"]/g, '') })));
+    } catch (e) { err = e; }
+  }
+  throw err;
 }
 /** IGN BD TOPO (lignes électriques HTB/HTA cartographiées par l'IGN) : même serveur que le relief, donc fiable. */
 async function bdtopo(lat, lon, radius) {
@@ -201,10 +214,10 @@ export async function loadLines(lat, lon, radius) {
 async function loadLinesNet(lat, lon, radius) {
   // RTE (ODRE) et OpenStreetMap ne répondent pas depuis la tablette (15/12) : retirés pour ne pas ralentir.
   // La haute tension vient de la BD TOPO IGN.
-  const names = ['Enedis BT', 'Enedis HTA', 'IGN'];
+  const names = ['BT', 'HTA', 'HTB IGN'];
   const jobs = [
-    enedis('reseau-bt', lat, lon, radius, 'BT'),
-    enedis('reseau-hta', lat, lon, radius, 'HTA'),
+    distrib('BT', lat, lon, radius),
+    distrib('HTA', lat, lon, radius),
     bdtopo(lat, lon, radius),
   ];
   const out = await Promise.allSettled(jobs);
