@@ -621,7 +621,7 @@ $('open3d').onclick = async () => {
     }
     sessionStorage.removeItem('pp-reloaded');
     try { view3d?.dispose(); } catch { /* rien */ } view3d = null;
-    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats);
+    view3d = mod.createView($("v3dCanvas"), $("v3dLegend"), last, DEMO || !!(last.saved && last.saved.demo), state.coordFormats, state.sharp3d !== false);
     addReliefWarn3d(last.grid);
   } catch (e) { toast('3D impossible : ' + e.message); show3d(false); }
   busy(false);
@@ -637,7 +637,7 @@ function fillSettings() {
   $('qualitySel').innerHTML = Object.entries(QUALITY).map(([k, q]) => `<option value="${k}" ${k === s.qualityKey ? 'selected' : ''}>${q.label}</option>`).join('');
   $('fmtList').innerHTML = Object.entries(COORD_FORMATS).map(([k, f]) => `<label class="fmtchk"><span>${f.label}</span><input type="checkbox" data-fmt="${k}" ${state.coordFormats.includes(k) ? 'checked' : ''}/></label>`).join('');
   $('corrOn').checked = !!s.requireCorridor; $('themeSel').value = ['nuit', 'appareil'].includes(state.theme) ? state.theme : 'jour';
-  $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
+  $('sharpOn').checked = state.sharp3d !== false; $('lampsOn').checked = !!state.lamps.on; $('lampDia').value = state.lamps.diameter;
   $('googleKey').value = state.googleKey || '';
   $('ropeOn').checked = s.rope.enabled; $('ropeMax').value = s.rope.maxHover; $('ropeMargin').value = s.rope.margin;
   $('delProfile').disabled = Object.keys(state.profiles).length < 2;
@@ -670,7 +670,7 @@ $('delProfile').onclick = () => {
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
-  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; state.theme = $('themeSel').value; applyTheme();
+  state.profiles[state.current] = readSettings(); state.quality = $('qualitySel').value; state.sharp3d = $('sharpOn').checked; state.theme = $('themeSel').value; applyTheme();
   state.lamps = { on: $('lampsOn').checked, diameter: Math.min(1000, Math.max(100, +$('lampDia').value || 300)) };
   state.googleKey = $('googleKey').value.trim();
   const fm = [...$('fmtList').querySelectorAll('input:checked')].map((i) => i.dataset.fmt); state.coordFormats = fm.length ? fm : ['dm'];

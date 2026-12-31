@@ -250,6 +250,16 @@ export async function loadBuildingAt(lat, lon) {
   return { ring: poly[0].map(([x, y]) => [x - x0, y - y0]), props: f.properties || {} };
 }
 
+/** Contours des bâtiments IGN de la fenêtre, en repère local : [[contour, cours intérieures…], …]. */
+export async function loadBuildings(lat, lon, half) {
+  const [x0, y0] = toL93(lat, lon), bb = bbox(x0, y0, half).map((v) => v.toFixed(1)).join(',');
+  const url = `${GPF}/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&PROPERTYNAME=geometrie`
+    + `&SRSNAME=EPSG:2154&BBOX=${bb},urn:ogc:def:crs:EPSG::2154&OUTPUTFORMAT=application/json&COUNT=2000`;
+  const j = await (await fetchT(url, 12000)).json();
+  return (j.features || []).flatMap(({ geometry: gm }) => (!gm ? [] : gm.type === 'Polygon' ? [gm.coordinates] : gm.type === 'MultiPolygon' ? gm.coordinates : []))
+    .map((rings) => rings.map((r) => r.slice(0, -1).map(([x, y]) => [x - x0, y - y0])).filter((r) => r.length > 2)).filter((rings) => rings.length);
+}
+
 /** Surfaces d'eau IGN (BD TOPO) dans la fenêtre, en repère local : le LiDAR rend un lac parfaitement plat. */
 export async function loadWater(lat, lon, half) {
   const [x0, y0] = toL93(lat, lon);

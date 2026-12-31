@@ -1,13 +1,15 @@
 /** Vue 3D : relief + sursol (MNS), gabarit machine, couloirs, lignes, vent. Repère three : X est, Y haut, -Z nord. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { orthoUrl } from './data.js';
+import { loadBuildings, loadGrid, orthoUrl } from './data.js';
 import { cellXY } from './analysis.js';
+import { axisLines, bilinear, buildRoof, rawMaxNear, smoothCanopy } from './mesh3d.js';
 import { addLines, addLamps, attachMeasure, disposeScene, label, linesLegend, renderLoop } from './tools3d.js';
 
 const VCOL = { favorable: 0x62c07f, corde: 0xe9b04a, defavorable: 0xe0705c };
 
-export function createView(el, legend, d, demo, formats = ['dm']) {
+/** sharp : 3D nette (arbres adoucis, bâtiments à arêtes franches, sol à 50 cm sur la DZ) ; false : surface LiDAR brute d'origine. */
+export function createView(el, legend, d, demo, formats = ['dm'], sharp = true) {
   const nappe = true;
   const { grid: g, result: r, settings: s } = d;
   const zc = r.plane.z(0, 0);
@@ -59,7 +61,9 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   geo.computeVertexNormals();
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   // avec la photo : couleurs neutres (blanc) sauf obstacles de la zone teintés en rouge
+  let photoOn = false;
   const tintForPhoto = () => {
+    photoOn = true; if (sharpOn) { sharpBuild(); return; }
     for (let k = 0; k < pos.count; k++) {
       const isRed = colors[k * 3] === red.r && colors[k * 3 + 1] === red.g && colors[k * 3 + 2] === red.b;
       colors.set(isRed ? [1, 0.45, 0.45] : [1, 1, 1], k * 3);
@@ -68,6 +72,69 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
   };
   const terrain = new THREE.Mesh(geo, mat); scene.add(terrain);
   const pickables = [terrain];
+
+  // --- 3D nette : remplace la surface brute, puis s'affine quand le sol à 50 cm et les bâtiments arrivent ---
+  const sharpOn = sharp && !!g.mnh && !r.roof;
+  let fine = null, polys = [], roofs = null, alive = true;
+  const inR = (x, y) => x * x + y * y <= r.R * r.R;
+  const tooHigh = (x, y, alt) => inR(x, y) && alt - r.plane.z(x, y) > s.groundTol;
+  const paint = (x, y, alt, h) => {
+    if (tooHigh(x, y, alt)) return photoOn ? [1, 0.45, 0.45] : [red.r, red.g, red.b];
+    if (photoOn) return [1, 1, 1];
+    if (h > 0.5) c.setHSL(0.28 - Math.min(h, 25) / 120, 0.35, 0.42 - Math.min(h, 25) / 120); else c.copy(sand);
+    return [c.r, c.g, c.b];
+  };
+  function sharpBuild() {
+    const grids = [fine, g].filter(Boolean).map((q) => ({ g: q, h: Float32Array.from(q.mnh) }));
+    const rp = [], rc = [], ruv = [];
+    // les façades prennent la couleur du bord du toit au-dessus d'elles (top) : la photo aérienne ne les voit pas
+    const vert = (x, y, alt, top = alt) => { rp.push(x, alt - zc, -y); rc.push(...paint(x, y, top, 5)); ruv.push((x + g.half) / (2 * g.half), (y + g.half) / (2 * g.half)); };
+    for (const rings of polys) {
+      let b = null;
+      for (const q of grids) { // toit pris sur la grille la plus fine qui contient tout le bâtiment
+        const one = buildRoof(q.g, rings); if (!one) continue;
+        b ||= one; for (const k of one.cells) q.h[k] = 0;
+      }
+      if (!b) continue;
+      for (const p of b.roof) for (let q = 1; q < p.length - 1; q++) { vert(...p[0]); vert(...p[q]); vert(...p[q + 1]); }
+      for (const [x0, y0, t0, b0, x1, y1, t1, b1] of b.walls) { vert(x0, y0, b0, t0); vert(x1, y1, b1, t1); vert(x1, y1, t1); vert(x0, y0, b0, t0); vert(x1, y1, t1); vert(x0, y0, t0); }
+    }
+    for (const q of grids) q.h = smoothCanopy(q.g, q.h);
+    const ax = axisLines(g, step, fine), M = ax.length, f = fine ? fine.half - fine.res / 2 : 0;
+    const P = new Float32Array(M * M * 3), C = new Float32Array(M * M * 3), U = new Float32Array(M * M * 2), I = new Uint32Array((M - 1) * (M - 1) * 6);
+    for (let a = 0, k = 0; a < M; a++) for (let b = 0; b < M; b++, k++) {
+      const x = ax[b], y = -ax[a], q = grids[fine && Math.abs(x) <= f && Math.abs(y) <= f ? 0 : grids.length - 1];
+      const t = bilinear(q.g, q.g.mnt, x, y), h = Math.max(0, bilinear(q.g, q.h, x, y) || 0), alt = (Number.isFinite(t) ? t : zc) + h;
+      P.set([x, alt - zc, -y], k * 3); C.set(paint(x, y, alt, h), k * 3); U.set([(x + g.half) / (2 * g.half), (y + g.half) / (2 * g.half)], k * 2);
+    }
+    for (let a = 0, k = 0; a < M - 1; a++) for (let b = 0; b < M - 1; b++, k += 6) { const o = a * M + b; I.set([o, o + M, o + 1, o + 1, o + M, o + M + 1], k); }
+    const G = (p, col, uv, idx) => {
+      const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(p), 3));
+      if (col) q.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(col), 3)); if (uv) q.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(uv), 2));
+      if (idx) q.setIndex(new THREE.BufferAttribute(idx, 1)); q.computeVertexNormals(); return q;
+    };
+    terrain.geometry.dispose(); terrain.geometry = G(P, C, U, I);
+    if (roofs) for (const m of roofs) { scene.remove(m); m.geometry.dispose(); pickables.splice(pickables.indexOf(m), 1); }
+    roofs = [];
+    if (rp.length) {
+      roofs = [new THREE.Mesh(G(rp, rc, ruv), mat)];
+      scene.add(...roofs); pickables.push(...roofs);
+    }
+    loop.invalidate();
+  }
+  if (sharpOn) {
+    sharpBuild();
+    const lidar = /^LiDAR/.test(g.source), fh = Math.min(60, Math.ceil(r.R + 15));
+    const wantFine = !demo && lidar && g.res > 0.5 && s.qualityKey !== 'rapide' && fh < g.half;
+    Promise.all([
+      wantFine ? loadGrid(d.lat, d.lon, fh, 0.5).catch(() => null) : null,
+      demo || g.res > 2 ? [] : loadBuildings(d.lat, d.lon, g.half).catch(() => []), // maille trop grosse : murs inutiles
+    ]).then(([fg, bs]) => {
+      if (!alive) return;
+      if (fg && fg.mnh && /^LiDAR/.test(fg.source)) { fine = fg; const t = legend.querySelector('.small'); if (t) t.textContent += ' · DZ 0,5 m'; }
+      polys = bs; if (fine || polys.length) sharpBuild();
+    });
+  }
 
   // photo aérienne IGN drapée sur la surface
   if (!demo || d.photoUrl) {
@@ -136,11 +203,11 @@ export function createView(el, legend, d, demo, formats = ['dm']) {
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
   // --- coordonnées en haut + outil de mesure ---
-  attachMeasure({ invalidate: loop.invalidate, el, renderer, camera, scene, d, R: r.R, ground, surface: sampleTop, half: g.half, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
+  attachMeasure({ invalidate: loop.invalidate, el, renderer, camera, scene, d, R: r.R, ground, surface: sampleTop, rawTop: sharpOn ? (x, y) => ground(x, y) + rawMaxNear(g, x, y, 1.5) : null, half: g.half, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });
 
   return {
     dispose() {
-      loop.stop(); controls.dispose(); disposeScene(scene); renderer.dispose(); el.innerHTML = '';
+      alive = false; loop.stop(); controls.dispose(); disposeScene(scene); renderer.dispose(); el.innerHTML = '';
     },
   };
 }
