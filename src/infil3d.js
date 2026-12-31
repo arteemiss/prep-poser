@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { orthoUrl } from './data.js';
-import { addLines, attachMeasure, disposeScene, label, renderLoop } from './tools3d.js';
+import { addLines, attachMeasure, disposeScene, label, linesLegend, renderLoop } from './tools3d.js';
 import { btn } from './icons.js';
 
 const ROUTE_C = [0x3b8eea, 0xb05cff, 0x00c2a8];
@@ -128,8 +128,8 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
   scene.add(scaled(label('DZ', new THREE.Vector3(0, ground(0, 0) + 14 * k, 0), 0x2fbf6b)));
   scene.add(scaled(label('N', new THREE.Vector3(0, ground(0, g.half * 0.9) + 20 * k, -g.half * 0.9), 0xffffff)));
 
-  // --- lignes électriques (hauteur supposée) ---
-  const n3d = addLines(scene, f, g.half, ground, pickables, Math.min(4, k));
+  // --- lignes électriques ---
+  const n3d = addLines(scene, f, g.half, ground, pickables, zc, Math.min(4, k));
   for (const { r } of routes) for (const c of r.crossings || []) {
     scene.add(scaled(label(`Ligne ${c.kind}`, new THREE.Vector3(c.x, top(c.x, c.y) + H + 8 * k, -c.y), 0xff7a00)));
   }
@@ -138,7 +138,7 @@ export function createInfilView(el, legend, f, demo, formats = ['dm'], R = 25) {
     + '<div><i style="background:#e5484d;opacity:.6"></i>Nappe vue : là où l\'hélico serait vu à cette hauteur de vol · tronçons vus en rouge foncé</div>'
     + (routes.length ? '<div>' + routes.map(({ idx }) => `<i style="background:#${ROUTE_C[idx % 3].toString(16).padStart(6, '0')}"></i>Itinéraire ${idx + 1} masqué `).join(' ') + '</div>' : '')
     + `<div><i style="background:#ffd400"></i>Observateur (mât jusqu'aux yeux${mv > 0 ? `, disque = ses ${mv} m de déplacement` : ''}), lignes de visée</div>`
-    + (n3d ? '<div><i style="background:#ffd400"></i>BT · <i style="background:#ff7a00"></i>HTA · <i style="background:#d61f69"></i>HTB (hauteur supposée)</div>' : '')
+    + (n3d.n ? linesLegend(n3d) : '')
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
   attachMeasure({ invalidate: loop.invalidate, el, renderer, camera, scene, d: f, R, ground, pick: (ray) => ray.intersectObjects(pickables, false)[0], formats });

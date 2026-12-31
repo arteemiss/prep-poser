@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test/geo.test.mjs && node test/analysis.test.mjs && node test/search.test.mjs && node test/infil.test.mjs && node test/rose.test.mjs && node test/relief.test.mjs",
+    "test": "node test/geo.test.mjs && node test/analysis.test.mjs && node test/search.test.mjs && node test/infil.test.mjs && node test/rose.test.mjs && node test/relief.test.mjs && node test/lineheight.test.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"

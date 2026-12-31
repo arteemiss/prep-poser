@@ -1,6 +1,7 @@
 /** Accès aux données en ligne (toutes gratuites, sans clé). */
 import { toL93, fromL93 } from './geo.js';
 import { obstacleQuality } from './relief.js';
+import { lineAlts, mergeLines } from './lineheight.js';
 
 const GPF = 'https://data.geopf.fr';
 const LAYERS = {
@@ -129,7 +130,7 @@ async function bdtopo(lat, lon, radius) {
     const kind = /(400|225|150|90|63)/.test(v) ? 'HTB' : (v ? 'HTA' : 'HTB');
     const gm = f.geometry; if (!gm) return [];
     const parts = gm.type === 'LineString' ? [gm.coordinates] : gm.type === 'MultiLineString' ? gm.coordinates : [];
-    return parts.map((c) => ({ pts: c.map(toLoc), kind, src: 'IGN' }));
+    return parts.map((c) => ({ pts: c.map(toLoc), alt: lineAlts(c), kind, src: 'IGN' })) // alt : altitude du câble aux pylônes;
   });
 }
 async function overpass(lat, lon, radius) {
@@ -210,15 +211,7 @@ async function loadLinesNet(lat, lon, radius) {
   const status = out.map((o, k) => ({ name: names[k], ok: o.status === 'fulfilled', n: o.status === 'fulfilled' ? o.value.length : 0 }));
   const lines = out.flatMap((o) => (o.status === 'fulfilled' ? o.value : []));
   const failed = out.filter((o) => o.status === 'rejected').length;
-  // OSM duplique souvent Enedis/RTE : on garde OSM seulement s'il n'y a rien d'officiel à < 5 m
-  // priorité Enedis/RTE, puis IGN, puis OSM : on n'ajoute une ligne que si elle ne double pas une ligne déjà retenue
-  const near = (a, b) => a.pts.some(([x, y]) => b.pts.some(([u, v]) => Math.hypot(x - u, y - v) < 8));
-  const merged = [];
-  for (const src of [['Enedis', 'RTE'], ['IGN'], ['OSM']]) {
-    const batch = lines.filter((l) => src.includes(l.src));
-    for (const l of batch) if (src[0] === 'Enedis' || !merged.some((o) => near(l, o))) merged.push(l);
-  }
-  return { lines: merged, failed, total: jobs.length, status };
+  return { lines: mergeLines(lines), failed, total: jobs.length, status };
 }
 
 /* ---------------- Vent (Open-Meteo, modèle Météo-France) ---------------- */
