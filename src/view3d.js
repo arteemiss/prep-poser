@@ -9,7 +9,7 @@ import { addLines, addLamps, attachMeasure, disposeScene, label, linesLegend, re
 const VCOL = { favorable: 0x62c07f, corde: 0xe9b04a, defavorable: 0xe0705c };
 
 /** sharp : 3D nette (arbres adoucis, bâtiments à arêtes franches, sol à 50 cm sur la DZ) ; false : surface LiDAR brute d'origine. */
-export function createView(el, legend, d, demo, formats = ['dm'], sharp = true) {
+export function createView(el, legend, d, demo, formats = ['dm'], sharp = false) {
   const nappe = true;
   const { grid: g, result: r, settings: s } = d;
   const zc = r.plane.z(0, 0);
@@ -198,7 +198,7 @@ export function createView(el, legend, d, demo, formats = ['dm'], sharp = true) 
     + (r.bestAxis ? '<div><i style="background:#5ad0ff"></i>Couloirs de l\'axe conseillé</div>' : '')
     + '<div><i style="background:#e5484d"></i>Obstacle dans la zone</div>'
     + (lines3d.n ? linesLegend(lines3d)
-      : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
+      : d.linesInfo?.failed ? '<div><b>Lignes électriques non chargées : service injoignable</b></div>' : `<div>Aucune ligne électrique connue dans ce cadre 3D${d.lines.length ? ` (${d.lines.length} plus loin, visibles sur la carte)` : ''}</div>`)
     + (lamps3d ? `<div><i style="background:#ffe14d"></i>Lampadaires / mâts (${lamps3d})</div>` : '')
     + '<div class="small">1 doigt : tourner · 2 doigts : zoom/déplacer · toucher un point : ses infos</div>';
 
