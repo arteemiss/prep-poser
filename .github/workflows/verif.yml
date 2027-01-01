@@ -1,0 +1,37 @@
+name: Vérification
+# Avant chaque fusion (PR), et tous les matins pour repérer une source de données en panne.
+on:
+  pull_request:
+  schedule: [{ cron: '17 5 * * *' }]
+  workflow_dispatch:
+permissions: { contents: read, issues: write }
+concurrency: { group: 'verif-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  verif:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm i --no-save playwright-core@1.63.0
+      - id: verif
+        run: npm run verif
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: captures, path: verif, retention-days: 7, if-no-files-found: ignore }
+      # Contrôle du matin : une seule alerte ouverte à la fois, refermée quand tout remarche.
+      - if: always() && github.event_name == 'schedule'
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', OK: '${{ job.status }}', RUN: '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}' }
+        run: |
+          T="Contrôle du matin en échec"
+          N=$(gh issue list --state open --limit 100 --json number,title --jq "[.[]|select(.title==\"$T\")][0].number // empty")
+          if [ "$OK" = success ]; then
+            [ -z "$N" ] || gh issue close "$N" --comment "Tout remarche : $RUN"
+          elif [ -z "$N" ]; then
+            { echo "L'appli ou une de ses sources de données a un problème ce matin."; echo; cat verif/rapport.md 2>/dev/null || true; echo; echo "Détail : $RUN"; } > /tmp/corps.md
+            gh issue create --title "$T" --body-file /tmp/corps.md --assignee "$GITHUB_REPOSITORY_OWNER"
+          fi

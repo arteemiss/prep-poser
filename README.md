@@ -36,6 +36,7 @@ npm install
 npm run dev     # serveur local
 npm test        # tests des calculs
 npm run build   # version publiée (dossier dist)
+npm run verif   # après build : vraies DZ, sources de données, captures
 ```
 
-Publication automatique sur GitHub Pages à chaque envoi sur la branche principale.
+Publication automatique sur GitHub Pages à chaque envoi sur la branche par défaut, `claude/project-thread-enegun`.
